@@ -5,6 +5,7 @@ import static tools.jackson.databind.cfg.CoercionInputShape.Boolean;
 import static tools.jackson.databind.cfg.CoercionInputShape.Float;
 import static tools.jackson.databind.cfg.CoercionInputShape.Integer;
 
+import com.dndprep.campaign.WorldLaws;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import java.util.List;

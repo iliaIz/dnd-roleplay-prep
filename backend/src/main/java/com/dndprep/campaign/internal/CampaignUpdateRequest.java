@@ -1,5 +1,6 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.WorldLaws;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;

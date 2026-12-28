@@ -1,5 +1,6 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.WorldLaws;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.OffsetDateTime;
 import java.util.UUID;

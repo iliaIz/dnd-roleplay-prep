@@ -1,5 +1,6 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.LoreEntry;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 

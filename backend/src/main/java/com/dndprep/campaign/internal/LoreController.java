@@ -1,5 +1,7 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.LoreEntry;
+import com.dndprep.campaign.LoreEntryType;
 import com.dndprep.identity.CurrentUserProvider;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;

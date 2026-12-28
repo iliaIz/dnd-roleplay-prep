@@ -1,4 +1,4 @@
-package com.dndprep.campaign.internal;
+package com.dndprep.campaign;
 
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -9,7 +9,7 @@ import java.util.UUID;
 @Schema(requiredProperties = {
     "id", "campaignId", "entryType", "title", "content", "tags", "pinned", "version", "createdAt", "updatedAt"
 })
-record LoreEntry(
+public record LoreEntry(
     UUID id,
     UUID campaignId,
     LoreEntryType entryType,

@@ -6,6 +6,8 @@ import static org.jooq.impl.DSL.select;
 import static org.jooq.impl.DSL.val;
 import static org.jooq.impl.DSL.when;
 
+import com.dndprep.campaign.LoreEntry;
+import com.dndprep.campaign.LoreEntryType;
 import com.dndprep.shared.jooq.generated.campaign.tables.LoreEntries;
 import com.dndprep.shared.web.PreconditionFailedException;
 import java.util.ArrayList;
@@ -62,6 +64,15 @@ class LoreRepository {
             .offset((long) page * size)
             .fetch(LoreRepository::entry);
         return new LoreEntryPage(items, page, size, total);
+    }
+
+    List<LoreEntry> pinned(UUID ownerId, UUID campaignId) {
+        return dsl.select(COLUMNS).from(L)
+            .join(CAMPAIGNS).on(CAMPAIGNS.ID.eq(L.CAMPAIGN_ID))
+            .where(ownedCampaign(ownerId, campaignId))
+            .and(L.PINNED.isTrue())
+            .orderBy(L.UPDATED_AT.desc(), L.ID.asc())
+            .fetch(LoreRepository::entry);
     }
 
     @Transactional

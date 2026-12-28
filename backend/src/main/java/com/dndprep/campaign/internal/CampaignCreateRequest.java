@@ -1,5 +1,6 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.WorldLaws;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import io.swagger.v3.oas.annotations.media.Schema;

@@ -1,5 +1,6 @@
 package com.dndprep.campaign.internal;
 
+import com.dndprep.campaign.LoreEntry;
 import com.dndprep.campaign.LoreEntryContentChanged;
 import java.time.Instant;
 import java.util.UUID;

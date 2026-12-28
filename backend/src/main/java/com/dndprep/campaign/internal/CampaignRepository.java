@@ -3,6 +3,7 @@ package com.dndprep.campaign.internal;
 import static com.dndprep.shared.jooq.generated.campaign.tables.Campaigns.CAMPAIGNS;
 import static org.jooq.impl.DSL.currentOffsetDateTime;
 
+import com.dndprep.campaign.WorldLaws;
 import com.dndprep.shared.jooq.generated.campaign.tables.records.CampaignsRecord;
 import com.dndprep.shared.web.PreconditionFailedException;
 import java.util.NoSuchElementException;

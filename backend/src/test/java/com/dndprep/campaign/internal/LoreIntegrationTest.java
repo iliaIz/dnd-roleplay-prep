@@ -11,6 +11,7 @@ import static org.springframework.http.HttpMethod.PUT;
 
 import com.dndprep.AbstractHttpIntegrationTest;
 import com.dndprep.GeminiStubServer;
+import com.dndprep.campaign.LoreEntryType;
 import com.dndprep.shared.jooq.generated.campaign.tables.LoreEntries;
 import java.time.Instant;
 import java.time.OffsetDateTime;
