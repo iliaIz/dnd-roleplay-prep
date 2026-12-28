@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.dndprep.AbstractIntegrationTest;
+import com.dndprep.AbstractHttpIntegrationTest;
 import jakarta.servlet.http.Cookie;
 import java.time.OffsetDateTime;
 import java.util.Collections;
@@ -26,21 +26,17 @@ import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
-class CampaignIntegrationTest extends AbstractIntegrationTest {
+class CampaignIntegrationTest extends AbstractHttpIntegrationTest {
 
     private static final String BASE = "/api/v1/campaigns";
     private static final String LAWS = """
@@ -52,54 +48,48 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired DSLContext dsl;
-    @Autowired JsonMapper json;
+    @Autowired JsonMapper mapper;
 
     @Test
     void publishesNumericSchemaVersionAndCreationDefaultsForGeneratedClients() throws Exception {
         var schemas = body(mvc.perform(get("/api/v1/openapi.json")).andExpect(status().isOk()))
             .at("/components/schemas");
-        assertThat(schemas.at("/WorldLaws/properties/schemaVersion/enum")).isEqualTo(json.readTree("[1]"));
+        assertThat(schemas.at("/WorldLaws/properties/schemaVersion/enum")).isEqualTo(mapper.readTree("[1]"));
         var create = schemas.at("/CampaignCreateRequest/properties");
         assertThat(create.at("/tone/default").asString()).isEmpty();
-        assertThat(create.at("/worldLaws/default")).isEqualTo(json.readTree("""
+        assertThat(create.at("/worldLaws/default")).isEqualTo(mapper.readTree("""
             {"schemaVersion":1,"laws":[],"taboos":[],"atmosphere":""}
             """));
         assertThat(schemas.at("/ProblemDetail/properties/currentVersion/type").asString()).isEqualTo("integer");
     }
 
     @Test
-    void onlyOneConcurrentPutCanClaimTheSameVersion(@LocalServerPort int port) throws Exception {
-        var owner = login("campaign_concurrent");
-        var client = RestClient.builder()
-            .baseUrl("http://localhost:" + port + BASE)
-            .defaultHeader(HttpHeaders.COOKIE, "DNDPREP_SESSION=" + owner.session().getValue()
-                + "; XSRF-TOKEN=" + owner.csrf().getValue())
-            .defaultHeader("X-XSRF-TOKEN", owner.csrf().getValue())
-            .build();
-        var created = client.post().contentType(MediaType.APPLICATION_JSON)
+    void onlyOneConcurrentPutCanClaimTheSameVersion() throws Exception {
+        var owner = devLogin("campaign_concurrent");
+        var created = json(owner, HttpMethod.POST, BASE)
             .body("""
                 {"title":"Original","tone":"Quiet","worldLaws":%s}
                 """.formatted(LAWS))
             .retrieve().toEntity(JsonNode.class);
         assertThat(created.getStatusCode().value()).isEqualTo(201);
-        assertThat(created.getBody().get("worldLaws")).isEqualTo(json.readTree(LAWS));
-        String path = "/" + created.getBody().get("id").asString();
+        assertThat(created.getBody().get("worldLaws")).isEqualTo(mapper.readTree(LAWS));
+        String path = BASE + "/" + created.getBody().get("id").asString();
         var requests = List.of("West", "East").stream().map(title ->
-            CompletableFuture.supplyAsync(() -> client.put().uri(path)
-                .contentType(MediaType.APPLICATION_JSON).body(UPDATE.replace("Changed", title))
+            CompletableFuture.supplyAsync(() -> json(owner, HttpMethod.PUT, path)
+                .body(UPDATE.replace("Changed", title))
                 .exchange((request, response) -> response.getStatusCode().value()))
         ).toList();
         assertThat(List.of(requests.getFirst().get(10, TimeUnit.SECONDS), requests.getLast().get(10, TimeUnit.SECONDS)))
             .containsExactlyInAnyOrder(200, 412);
-        var saved = client.get().uri(path).retrieve().body(JsonNode.class);
+        var saved = json(owner, HttpMethod.GET, path).retrieve().body(JsonNode.class);
         assertThat(saved.get("version").asInt()).isEqualTo(2);
         assertThat(saved.get("title").asString()).isIn("West", "East");
     }
 
     @Test
     void createsDefaultsAndRoundTripsWorldLawsThroughVersionedUpdates() throws Exception {
-        var owner = login("campaign_owner");
-        var secondSession = login("campaign_owner");
+        var owner = devLogin("campaign_owner");
+        var secondSession = devLogin("campaign_owner");
         var created = perform(owner, post(BASE).content("""
             {"title":"  North  "}
             """)).andExpect(status().isCreated())
@@ -122,13 +112,13 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
             .andExpect(jsonPath("$.title").value("Changed"))
             .andExpect(jsonPath("$.tone").value("Quiet"))
             .andExpect(jsonPath("$.version").value(2)));
-        assertThat(updated.get("worldLaws")).isEqualTo(json.readTree(LAWS));
+        assertThat(updated.get("worldLaws")).isEqualTo(mapper.readTree(LAWS));
         assertThat(updated.get("createdAt")).isEqualTo(original.get("createdAt"));
         assertThat(OffsetDateTime.parse(updated.get("updatedAt").asString()))
             .isAfter(OffsetDateTime.parse(original.get("updatedAt").asString()));
         JSONB stored = dsl.select(CAMPAIGNS.WORLD_LAWS).from(CAMPAIGNS)
             .where(CAMPAIGNS.ID.eq(id)).fetchSingle(CAMPAIGNS.WORLD_LAWS);
-        assertThat(json.readTree(stored.data())).isEqualTo(json.readTree(LAWS.replace("schemaVersion", "schema_version")));
+        assertThat(mapper.readTree(stored.data())).isEqualTo(mapper.readTree(LAWS.replace("schemaVersion", "schema_version")));
 
         perform(secondSession, put(path).content(UPDATE.replace("Changed", "Stale")))
             .andExpect(status().isPreconditionFailed())
@@ -140,7 +130,7 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void paginatesByMostRecentlyUpdatedThenIdAndKeepsTotalBeyondLastPage() throws Exception {
-        var owner = login("campaign_pages");
+        var owner = devLogin("campaign_pages");
         UUID first = create(owner, "first");
         UUID second = create(owner, "second");
         UUID third = create(owner, "third");
@@ -176,8 +166,8 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void foreignAndAbsentCampaignsAreIndistinguishableEvenOnVersionMismatch() throws Exception {
-        var owner = login("campaign_private");
-        var other = login("campaign_other");
+        var owner = devLogin("campaign_private");
+        var other = devLogin("campaign_other");
         UUID id = create(owner, "Private");
         perform(other, get(BASE)).andExpect(status().isOk())
             .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.total").value(0));
@@ -197,12 +187,12 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void enforcesClosedSchemasAndLimitsBeforeWriting() throws Exception {
-        var owner = login("campaign_validation");
+        var owner = devLogin("campaign_validation");
         String tooLong = "x".repeat(201);
         var invalid = Map.of("title", "   ", "tone", tooLong, "worldLaws", Map.of(
             "schemaVersion", 2, "laws", Collections.nCopies(21, "rule"),
             "taboos", List.of(tooLong), "atmosphere", "x".repeat(2001)));
-        perform(owner, post(BASE).content(json.writeValueAsString(invalid)))
+        perform(owner, post(BASE).content(mapper.writeValueAsString(invalid)))
             .andExpect(status().isBadRequest())
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
             .andExpect(jsonPath("$.errors.title").exists())
@@ -241,7 +231,7 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void deleteCascadesToLoreAndCharactersAndReturns404OnRetry() throws Exception {
-        var owner = login("campaign_delete");
+        var owner = devLogin("campaign_delete");
         UUID id = create(owner, "Vanishing");
         dsl.insertInto(LORE_ENTRIES)
             .set(LORE_ENTRIES.ID, UUID.randomUUID()).set(LORE_ENTRIES.CAMPAIGN_ID, id)
@@ -249,7 +239,7 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
             .execute();
         dsl.insertInto(CHARACTERS)
             .set(CHARACTERS.ID, UUID.randomUUID()).set(CHARACTERS.CAMPAIGN_ID, id)
-            .set(CHARACTERS.OWNER_ID, owner.id()).set(CHARACTERS.NAME, "Traveller")
+            .set(CHARACTERS.OWNER_ID, owner.userId()).set(CHARACTERS.NAME, "Traveller")
             .set(CHARACTERS.CORE_IDENTITY, JSONB.valueOf("""
                 {"schema_version":1,"goal":"","wound":"","principles":[],"fears":[],"anti_patterns":[]}
                 """))
@@ -272,42 +262,33 @@ class CampaignIntegrationTest extends AbstractIntegrationTest {
     void requiresSessionAndCsrfForMutations() throws Exception {
         mvc.perform(get(BASE)).andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.status").value(401));
-        var owner = login("campaign_security");
+        var owner = devLogin("campaign_security");
         var path = BASE + "/" + create(owner, "Secure");
         for (var request : List.of(post(BASE).content("{\"title\":\"A\"}"), put(path).content(UPDATE), delete(path))) {
-            mvc.perform(request.cookie(owner.session(), owner.csrf()).contentType(MediaType.APPLICATION_JSON))
+            mvc.perform(withCookies(owner, request))
                 .andExpect(status().isForbidden());
         }
         perform(owner, get(BASE)).andExpect(jsonPath("$.total").value(1))
             .andExpect(jsonPath("$.items[0].version").value(1));
     }
 
-    private record User(UUID id, Cookie session, Cookie csrf) {}
-
-    private User login(String username) throws Exception {
-        Cookie csrf = mvc.perform(get("/api/v1/auth/providers")).andExpect(status().isOk())
-            .andReturn().getResponse().getCookie("XSRF-TOKEN");
-        var result = mvc.perform(post("/api/v1/auth/dev-login")
-                .cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("username", username))))
-            .andExpect(status().isOk());
-        return new User(UUID.fromString(body(result).get("id").asString()),
-            result.andReturn().getResponse().getCookie("DNDPREP_SESSION"), csrf);
+    private MockHttpServletRequestBuilder withCookies(Session user, MockHttpServletRequestBuilder request) {
+        return request.cookie(new Cookie("DNDPREP_SESSION", user.sessionCookie()),
+                new Cookie("XSRF-TOKEN", user.csrfToken()))
+            .contentType(MediaType.APPLICATION_JSON);
     }
 
-    private ResultActions perform(User user, MockHttpServletRequestBuilder request) throws Exception {
-        return mvc.perform(request.cookie(user.session(), user.csrf())
-            .header("X-XSRF-TOKEN", user.csrf().getValue()).contentType(MediaType.APPLICATION_JSON));
+    private ResultActions perform(Session user, MockHttpServletRequestBuilder request) throws Exception {
+        return mvc.perform(withCookies(user, request).header("X-XSRF-TOKEN", user.csrfToken()));
     }
 
-    private UUID create(User owner, String title) throws Exception {
-        var result = perform(owner, post(BASE).content(json.writeValueAsString(Map.of("title", title))))
+    private UUID create(Session owner, String title) throws Exception {
+        var result = perform(owner, post(BASE).content(mapper.writeValueAsString(Map.of("title", title))))
             .andExpect(status().isCreated());
         return UUID.fromString(body(result).get("id").asString());
     }
 
     private JsonNode body(ResultActions result) {
-        return json.readTree(result.andReturn().getResponse().getContentAsByteArray());
+        return mapper.readTree(result.andReturn().getResponse().getContentAsByteArray());
     }
 }
