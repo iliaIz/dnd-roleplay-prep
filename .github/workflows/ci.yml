@@ -132,6 +132,10 @@ jobs:
             frontend/playwright-report
           if-no-files-found: ignore
 
+      - name: Dump dev stack logs on failure
+        if: failure()
+        run: docker compose -f compose.dev.yaml logs --no-color --tail=300 frontend backend
+
       - name: Stop dev stack
         if: always()
         run: docker compose -f compose.dev.yaml down -v
