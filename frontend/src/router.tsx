@@ -15,6 +15,7 @@ import { LoginPage } from '@/features/auth/LoginPage';
 import { CampaignPage } from '@/features/campaigns/CampaignPage';
 import { CampaignsPage } from '@/features/campaigns/CampaignsPage';
 import { CharacterPage } from '@/features/characters/CharacterPage';
+import { CheatSheetPage } from '@/features/characters/CheatSheetPage';
 import { HomePage } from '@/features/home/HomePage';
 import { queryClient } from '@/lib/query-client';
 
@@ -97,6 +98,14 @@ const characterRoute = createRoute({
   component: CharacterPage,
 });
 
+const cheatSheetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/characters/$characterId/cheat-sheet',
+  beforeLoad: requireUser,
+  validateSearch: characterSearch,
+  component: CheatSheetPage,
+});
+
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
@@ -123,6 +132,7 @@ const routeTree = rootRoute.addChildren([
   campaignsRoute,
   campaignRoute,
   characterRoute,
+  cheatSheetRoute,
 ]);
 
 export const router = createRouter({

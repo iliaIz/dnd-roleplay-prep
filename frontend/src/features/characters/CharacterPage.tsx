@@ -1,5 +1,6 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
 import { ArrowLeft, ClipboardList } from 'lucide-react';
+import { useEffect } from 'react';
 import { useGetCharacter } from '@/api/generated/endpoints';
 import { GetCharacterParams } from '@/api/generated/zod/index.zod';
 import { ApiError } from '@/api/http-client';
@@ -7,7 +8,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CharacterForm } from './CharacterForm';
-import { cheatSheetHref } from './character-utils';
+import { rememberLastCharacter } from './character-utils';
 
 const route = getRouteApi('/characters/$characterId');
 
@@ -25,6 +26,10 @@ export function CharacterPage() {
   });
   const character = query.data?.status === 200 ? query.data.data : undefined;
   const missing = !valid || (query.error instanceof ApiError && query.error.status === 404);
+
+  useEffect(() => {
+    if (valid && campaignId) rememberLastCharacter(campaignId, characterId);
+  }, [valid, campaignId, characterId]);
 
   return (
     <AppShell userDisplayName={user.displayName}>
@@ -50,11 +55,16 @@ export function CharacterPage() {
         >
           {missing ? 'Персонаж не найден' : (character?.name ?? 'Персонаж')}
         </h1>
-        {!missing && (
-          <a href={cheatSheetHref(campaignId ?? '', characterId)} className={linkButtonClass}>
+        {!missing && campaignId && (
+          <Link
+            to="/characters/$characterId/cheat-sheet"
+            params={{ characterId }}
+            search={{ campaignId }}
+            className={linkButtonClass}
+          >
             <ClipboardList className="size-5" aria-hidden="true" />
             Шпаргалка
-          </a>
+          </Link>
         )}
       </div>
       {!missing && (

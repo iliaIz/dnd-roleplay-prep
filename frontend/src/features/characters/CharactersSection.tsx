@@ -11,7 +11,7 @@ import {
 import { ApiError } from '@/api/http-client';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { cheatSheetHref, formatCharacterDate, newCharacterDraft } from './character-utils';
+import { formatCharacterDate, newCharacterDraft } from './character-utils';
 
 const linkButtonClass =
   'inline-flex min-h-12 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-4 py-2.5 text-sm font-semibold text-[var(--ink-primary)] hover:opacity-90';
@@ -129,13 +129,15 @@ export function CharactersSection({ campaignId }: { campaignId: string }) {
                       >
                         Редактировать
                       </Link>
-                      <a
-                        href={cheatSheetHref(campaignId, character.id)}
+                      <Link
+                        to="/characters/$characterId/cheat-sheet"
+                        params={{ characterId: character.id }}
+                        search={{ campaignId }}
                         aria-label={`Шпаргалка персонажа «${character.name}»`}
                         className={linkButtonClass}
                       >
                         Шпаргалка
-                      </a>
+                      </Link>
                     </div>
                   </article>
                 </li>

@@ -7,6 +7,7 @@ import type {
 import {
   CreateCharacterBody,
   createCharacterBodyArchetypeDefault,
+  GetCheatSheetParams,
   UpdateCharacterBody,
   updateCharacterBodyArchetypeMax,
   updateCharacterBodyCoreIdentityAntiPatternsItemMax,
@@ -209,8 +210,35 @@ export function toUpdateCharacterPayload(values: CharacterFormValues): Character
   });
 }
 
-export function cheatSheetHref(campaignId: string, characterId: string): string {
-  return `/characters/${encodeURIComponent(characterId)}/cheat-sheet?campaignId=${encodeURIComponent(campaignId)}`;
+export const LAST_CHARACTER_STORAGE_KEY = 'dndprep:last-character';
+
+export interface LastCharacter {
+  campaignId: string;
+  characterId: string;
+}
+
+/** Remembers the last opened character pair so the home cheat-sheet card can return to it. */
+export function rememberLastCharacter(campaignId: string, characterId: string): void {
+  if (typeof window === 'undefined') return;
+  const parsed = GetCheatSheetParams.safeParse({ campaignId, characterId });
+  if (!parsed.success) return;
+  try {
+    window.localStorage.setItem(LAST_CHARACTER_STORAGE_KEY, JSON.stringify(parsed.data));
+  } catch {
+    // Storage may be unavailable (private mode, quota); the home card falls back to /campaigns.
+  }
+}
+
+export function readLastCharacter(): LastCharacter | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_CHARACTER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = GetCheatSheetParams.safeParse(JSON.parse(raw) as unknown);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export function formatCharacterDate(iso: string): string {
