@@ -6,6 +6,7 @@ import { ApiError } from '@/api/http-client';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { CharactersSection } from '@/features/characters/CharactersSection';
 import { LoreSearchSection } from '@/features/lore/LoreSearchSection';
 import { LoreSection } from '@/features/lore/LoreSection';
 import { CampaignForm } from './CampaignForm';
@@ -66,6 +67,7 @@ export function CampaignPage() {
             <>
               <LoreSection campaignId={campaign.id} />
               <LoreSearchSection campaignId={campaign.id} />
+              <CharactersSection campaignId={campaign.id} />
             </>
           )}
         </>

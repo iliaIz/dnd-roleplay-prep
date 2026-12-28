@@ -58,6 +58,9 @@ function openCampaignPage(overrides: Overrides = {}) {
     if (method === 'GET' && url.pathname === `${notation}/lore`) {
       return overrides.loreList?.(url) ?? Response.json({ items: [], page: 0, size: 20, total: 0 });
     }
+    if (method === 'GET' && url.pathname === `${notation}/characters`) {
+      return Response.json({ items: [], page: 0, size: 20, total: 0 });
+    }
     throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
   });
   vi.stubGlobal('fetch', request);

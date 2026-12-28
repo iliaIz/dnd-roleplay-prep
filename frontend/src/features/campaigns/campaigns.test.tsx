@@ -21,6 +21,7 @@ const button = (name: string) => screen.getByRole('button', { name });
 const input = (name: string) => screen.getByRole('textbox', { name });
 const request = vi.fn<typeof fetch>();
 const emptyLorePage = () => Response.json({ items: [], page: 0, size: 20, total: 0 });
+const emptyCharactersPage = () => Response.json({ items: [], page: 0, size: 20, total: 0 });
 
 function openPage(url: string) {
   vi.stubGlobal('scrollTo', vi.fn());
@@ -52,7 +53,8 @@ describe('Campaigns', () => {
       .mockResolvedValueOnce(Response.json({ items: [], page: 0, size: 20, total: 0 }))
       .mockResolvedValueOnce(Response.json(campaign, { status: 201 }))
       .mockResolvedValueOnce(Response.json(campaign))
-      .mockResolvedValueOnce(emptyLorePage());
+      .mockResolvedValueOnce(emptyLorePage())
+      .mockResolvedValueOnce(emptyCharactersPage());
     const user = openPage('/campaigns');
     await screen.findByText('Кампаний пока нет');
     await user.click(button('Создать кампанию'));
@@ -90,6 +92,7 @@ describe('Campaigns', () => {
     request
       .mockResolvedValueOnce(Response.json(campaign))
       .mockResolvedValueOnce(emptyLorePage())
+      .mockResolvedValueOnce(emptyCharactersPage())
       .mockResolvedValueOnce(
         Response.json(
           { errors: { title: 'Укажите другое название', 'worldLaws.laws[0]': 'Проверьте закон' } },
@@ -114,6 +117,7 @@ describe('Campaigns', () => {
     request
       .mockResolvedValueOnce(Response.json(campaign))
       .mockResolvedValueOnce(emptyLorePage())
+      .mockResolvedValueOnce(emptyCharactersPage())
       .mockResolvedValueOnce(Response.json({ currentVersion: 4 }, { status: 412 }))
       .mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(Response.json(latest))
@@ -124,8 +128,8 @@ describe('Campaigns', () => {
     await user.click(button('Сохранить изменения'));
     await screen.findByText('Запись изменена в другом окне');
     expect(button('Сохранить изменения')).toBeDisabled();
-    expect(request).toHaveBeenCalledTimes(3);
-    expect(JSON.parse(String(request.mock.calls[2]?.[1]?.body)).version).toBe(3);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(String(request.mock.calls[3]?.[1]?.body)).version).toBe(3);
     await user.click(button('Загрузить актуальную версию'));
     await screen.findByText(/Не удалось загрузить кампанию/);
     expect(input('Название')).toHaveValue('Гавань!');
@@ -135,16 +139,16 @@ describe('Campaigns', () => {
     expect(input('Табу 1')).toHaveValue('Огонь');
     expect(screen.queryByLabelText('Закон 1')).not.toBeInTheDocument();
     expect(screen.queryByText('Запись изменена в другом окне')).not.toBeInTheDocument();
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(request).toHaveBeenCalledTimes(6);
     await user.type(input('Название'), '!');
     await user.click(button('Сохранить изменения'));
     await screen.findByText('Изменения сохранены');
     expect(request).toHaveBeenNthCalledWith(
-      6,
+      7,
       `/api/v1${path}`,
       expect.objectContaining({ method: 'PUT' }),
     );
-    expect(JSON.parse(String(request.mock.calls[5]?.[1]?.body))).toEqual({
+    expect(JSON.parse(String(request.mock.calls[6]?.[1]?.body))).toEqual({
       title: 'Маяк!',
       tone: latest.tone,
       worldLaws: latest.worldLaws,
@@ -164,6 +168,7 @@ describe('Campaigns', () => {
       .mockResolvedValueOnce(Response.json({ items: [campaign], page: 1, size: 1, total: 2 }))
       .mockResolvedValueOnce(Response.json(campaign))
       .mockResolvedValueOnce(emptyLorePage())
+      .mockResolvedValueOnce(emptyCharactersPage())
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(
         Response.json({ items: [{ ...campaign, title: 'Арка' }], page: 0, size: 1, total: 1 }),
@@ -178,11 +183,11 @@ describe('Campaigns', () => {
     );
     await user.click(button('Удалить кампанию'));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenCalledTimes(5);
     await user.click(button('Удалить кампанию'));
     await screen.findByText('Арка');
     expect(request).toHaveBeenNthCalledWith(
-      5,
+      6,
       `/api/v1${path}`,
       expect.objectContaining({ method: 'DELETE' }),
     );

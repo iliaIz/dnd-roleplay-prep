@@ -7,13 +7,14 @@ import {
   Outlet,
   redirect,
 } from '@tanstack/react-router';
-import { ListCampaignsQueryParams } from '@/api/generated/zod/index.zod';
+import { GetCharacterParams, ListCampaignsQueryParams } from '@/api/generated/zod/index.zod';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card } from '@/components/ui/card';
 import { currentUserQueryOptions } from '@/features/auth/auth-queries';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { CampaignPage } from '@/features/campaigns/CampaignPage';
 import { CampaignsPage } from '@/features/campaigns/CampaignsPage';
+import { CharacterPage } from '@/features/characters/CharacterPage';
 import { HomePage } from '@/features/home/HomePage';
 import { queryClient } from '@/lib/query-client';
 
@@ -83,6 +84,19 @@ const campaignRoute = createRoute({
   component: CampaignPage,
 });
 
+function characterSearch(search: Record<string, unknown>): { campaignId?: string } {
+  const campaignId = GetCharacterParams.shape.campaignId.safeParse(search.campaignId);
+  return campaignId.success ? { campaignId: campaignId.data } : {};
+}
+
+const characterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/characters/$characterId',
+  beforeLoad: requireUser,
+  validateSearch: characterSearch,
+  component: CharacterPage,
+});
+
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
@@ -103,7 +117,13 @@ function LoginRouteComponent() {
   return <LoginPage oauthError={search.error === 'oauth2'} />;
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, loginRoute, campaignsRoute, campaignRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  loginRoute,
+  campaignsRoute,
+  campaignRoute,
+  characterRoute,
+]);
 
 export const router = createRouter({
   routeTree,
