@@ -1,0 +1,35 @@
+# ==============================================================================
+# Caddy reverse proxy fragment for production VPS
+# Host Caddy terminates TLS, negotiates HTTP/2-HTTP/3 and compresses (zstd/gzip)
+# while proxying to localhost-bound Docker services from compose.yaml.
+# ==============================================================================
+
+roleplay.example.com {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	# WebSocket live audio/control stream (no buffering)
+	@ws path /ws/*
+	handle @ws {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+		}
+	}
+
+	# Backend REST API, OAuth2 callbacks, SpringDoc (optional disable in prod), health
+	@backend path /api/* /oauth2/* /login/oauth2/* /logout
+	handle @backend {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Static React SPA served by unprivileged nginx container
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

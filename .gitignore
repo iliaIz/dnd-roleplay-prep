@@ -1,0 +1,32 @@
+# Secrets and local environment
+.env
+.env.local
+.env.*.local
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Backend build artifacts (src/generated/jooq is intentionally tracked!)
+backend/build/
+backend/.gradle/
+backend/bin/
+
+# Frontend build & dependencies (src/api/generated is intentionally tracked!)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+frontend/.orval/
+
+# Logs & temp
+*.log
+
+# Chat uploads / screenshots
+uploads/

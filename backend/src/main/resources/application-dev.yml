@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/dnd_prep}
+    username: ${SPRING_DATASOURCE_USERNAME:dnd_prep}
+    password: ${SPRING_DATASOURCE_PASSWORD:dnd_prep_dev_password}
+
+app:
+  auth:
+    dev-login-enabled: ${APP_AUTH_DEV_LOGIN_ENABLED:true}
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}/%X{sessionId:-}] %logger{36} - %msg%n"
+  level:
+    com.dndprep: DEBUG
+    org.springframework.security: INFO

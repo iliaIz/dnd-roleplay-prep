@@ -1,0 +1,26 @@
+spring:
+  flyway:
+    enabled: false
+  # Training run runs during docker build without a live database. Modulith's
+  # JDBC event publication reads DataSource metadata at startup, and its core
+  # publication autoconfiguration imports the staleness monitor that needs the
+  # JDBC-backed EventPublicationRegistry, so exclude both in this profile only.
+  autoconfigure:
+    exclude:
+      - org.springframework.modulith.events.jdbc.JdbcEventPublicationAutoConfiguration
+      - org.springframework.modulith.events.config.EventPublicationAutoConfiguration
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/aot_training
+    username: aot
+    password: aot
+    hikari:
+      initialization-fail-timeout: -1
+      minimum-idle: 0
+  session:
+    jdbc:
+      initialize-schema: never
+  modulith:
+    events:
+      jdbc:
+        schema-initialization:
+          enabled: false

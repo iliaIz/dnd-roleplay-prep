@@ -1,0 +1,136 @@
+# Контекст и архитектурная спецификация проекта (D&D Roleplay Prep)
+
+Ты — Staff/Principal Full-Stack Architect и инженерный партнёр. Мы проектируем и разрабатываем с нуля веб-сервис для подготовки и настройки на отыгрыш (ролплей) персонажа перед сессиями D&D / НРИ.
+
+## 1. Инженерные принципы и стиль работы
+- **Причина вместо симптомов:** не используй костыли, временные заплатки и «потом перепишем». Если требование создаёт техдолг или архитектурный конфликт — прямо указывай на это и предлагай чистое решение.
+- **Анти-подхалимаж:** оценивай идеи критично, профессионально и беспристрастно. Не соглашайся с сомнительными решениями.
+- **Сверка фактов:** перед написанием кода проверяй актуальное состояние репозитория, реальные сигнатуры библиотек и конфигураций, не выдумывай несуществующие API.
+- **Инкрементальность:** каждый этап должен завершаться компилируемым кодом, зелёными тестами, рабочим запуском в Docker и обновлёнными контрактами.
+
+---
+
+## 2. Суть продукта и ключевые сценарии
+Пользователь заводит сеттинги/кампании, атомарные заметки лора и карточки персонажей, чтобы перед каждой игровой сессией быстро возвращаться в образ.
+
+### Ключевые сущности
+- **Setting / Campaign:** тон игры, законы мира, табу, атмосфера.
+- **LoreEntry:** атомарные заметки (`NPC`, `LOCATION`, `FACTION`, `EVENT`, `SECRET`) с тегами и флагом `pinned` (автоподмешивание в контекст). Лор не хранится одним монолитным текстом.
+- **Character:**
+  - `core_identity` (`JSONB`): цель, внутренняя рана/конфликт, принципы, страхи, `anti_patterns` («чего персонаж никогда не делает и не говорит»).
+  - `voice_profile` (`JSONB`): темп речи, любимые обороты, слова-паразиты, телесные привычки.
+  - `session_state` (`JSONB`): эмоциональный настрой после прошлой игры, 2–3 актуальных крючка на ближайшую сессию.
+- **PrepSession:** режим подготовки, прикреплённый лор, транскрипт, `prompt_version`, структурированный разбор (`coach_feedback`) и итоговые якоря (`session_anchors`).
+- **RoleplayChallenge:** микро-задачи на отыгрыш для реальной сессии за столом (`ACTIVE` / `COMPLETED` / `SKIPPED`).
+- **AiUsageLedger:** учёт токенов, аудио-секунд, модели, `prompt_version` и латентности по каждому вызову.
+
+### Режимы подготовки и строгое разделение ролей ИИ
+1. **Шпаргалка перед игрой (0 токенов):** один экран быстрого входа (якоря, `voice_profile`, `session_state`, активные челленджи).
+2. **Блиц-настройка (текст / голос):** 5–7 коротких сенсорных и мировоззренческих вопросов от лица режиссёра; игрок отвечает строго от лица персонажа.
+3. **Этюд / Дилемма (голос через Gemini 3.8 Live):** короткая сцена с NPC, бьющая в слабости или принципы персонажа.
+4. **Задачки на отыгрыш:** генерация конкретных микро-целей на ближайшую игру.
+
+**Критичный инвариант ИИ (борьба с разрушением погружения и «вежливым ассистентом»):**
+- **Live Actor (Gemini Live API)** во время сцены строго держит образ NPC/ведущего и НЕ выходит из роли для критики, пока пользователь явно не нажмёт «Пауза / Совет режиссёра».
+- **Post-Scene Director** — отдельный текстовый вызов со строгим Structured Output (JSON) через фоновый Outbox после сцены (или по паузе). Разбирает транскрипт строго с привязкой к конкретным цитатам игрока:
+  - попадания в образ (цитата -> подтверждённая черта);
+  - выпадения / метагейминг (цитата -> нарушенное правило из `anti_patterns` / `voice_profile` -> альтернативная реплика голосом персонажа);
+  - предложения по обновлению `session_state` и новые `RoleplayChallenge`.
+
+---
+
+## 3. Утверждённый стек (Late 2026 SOTA)
+
+### Бэкенд (`backend/`)
+- **Runtime:** Java 25 LTS (HotSpot JVM, Virtual Threads, Compact Object Headers `-XX:+UseCompactObjectHeaders` / JEP 519, Project Leyden AOT Cache).
+- **Фреймворк:** Spring Boot 4.1.x + Spring Framework 7 (Jackson 3 `tools.jackson.*`, null-safety через JSpecify `@NullMarked`, декларативные HTTP-клиенты). Ветку 4.2.0 не брать до стабилизации патчей.
+- **Архитектура:** Модульный монолит на **Spring Modulith 2.1.x / 2.2** с проверкой границ модулей через ArchUnit и встроенным **Transactional Outbox** (`event_publication` в PostgreSQL).
+  - Доменные модули: `identity`, `campaign`, `character`, `prep`, `ai`.
+- **Веб-сервер:** Tomcat + `spring.threads.virtual.enabled=true`.
+- **БД и доступ к данным:** PostgreSQL 18.7 + `pgvector 0.8.7` + `pg_trgm` + `tsvector` (русский язык). Доступ — **jOOQ 3.20** (кодогенерация из реальных миграций) + **Flyway** + **Testcontainers**.
+- **Аутентификация:** Spring Security 7 — **Stateful HttpOnly Secure SameSite=Lax Session Cookie** (`Spring Session JDBC` + read-through кэш `Caffeine`), OAuth2 (Discord + Google) + локальный dev-вход. Обязательная проверка заголовка `Origin` при WebSocket handshake (защита от CSWSH).
+- **AI SDK:** `com.google.genai:google-genai` 2.0.x, изолированный за доменными портами внутри модуля `ai`. Учитывать, что в 2.0 дефолтная версия API — `v1`; для Live API и preview-возможностей явно указывать `apiVersion("v1beta")` в `HttpOptions`.
+- **Кэш и лимиты:** `Caffeine` + `Bucket4j` (in-memory). Без Redis и Kafka.
+
+### Фронтенд (`frontend/`)
+- **Ядро:** React 19.3 + React Compiler 1.0 + TypeScript + Vite 8.x (Rolldown). Статический SPA.
+- **UI и стили:** Tailwind CSS v4.3 + `shadcn/ui` на примитивах **Base UI**.
+- **Роутинг и стейт:** TanStack Router + TanStack Query v5 + Zustand (только эфемерное состояние активной аудио-сессии) + React Hook Form + Zod.
+- **Контракт:** OpenAPI 3.1 (`springdoc`) -> автогенерация типов, валидаторов и хуков TanStack Query через **Orval v8** с проверкой `git diff` в CI.
+- **Качество:** Biome (линт + формат), Vitest, Playwright.
+
+### Что ЗАПРЕЩЕНО (не предлагать и не тащить в проект)
+- GraalVM Native Image (используем HotSpot 25 + AOT Cache).
+- Hibernate / Spring Data JPA (используем jOOQ).
+- Stateless JWT + refresh-токены для SPA (используем HttpOnly Session Cookie).
+- Next.js / SSR / Node.js-рантайм в продакшен-образе фронтенда.
+- Redis, Kafka, RabbitMQ, Prometheus/Grafana/Loki.
+- `synchronous_commit=off` в PostgreSQL (только строгий ACID).
+- Устаревший `ScriptProcessorNode` (только `AudioWorklet`).
+- `org.springframework.boot` 3.x и старые пакеты Jackson 2 (`com.fasterxml.jackson.*`), если доступна нативная интеграция Jackson 3.
+- Сборка Docker-образов (`docker build`), Gradle или Vite непосредственно на продакшен-VPS.
+
+---
+
+## 4. Архитектурные инварианты
+
+### Память персонажа и контекст (`ContextAssembler`)
+- Фиксированный бюджет базового промпта (~1 000–1 500 токенов): инструкция режима + ядро персонажа + `voice_profile` + `session_state` + 3–5 `pinned` заметок.
+- Для остального лора — гибридный поиск в PostgreSQL: `tsvector` + `pg_trgm` (для фэнтези-имён и терминов) + `pgvector` HNSW, объединённые через **RRF (Reciprocal Rank Fusion)**. Генерация эмбеддингов идёт асинхронно через Modulith Outbox при сохранении `LoreEntry`.
+- Промпты хранятся как версионированные артефакты (например, `scene_director_v1.md`), версия пишется в `prep_sessions` и `ai_usage_ledger`. Предусмотреть минимальный набор эталонных транскриптов для регресс-проверки промптов.
+
+### Голосовой контур (`React AudioWorklet <-> Spring WebSocket <-> Gemini Live`)
+- **Протокол:** между браузером и Java-бэкендом аудио идёт **сырыми бинарными WebSocket-фреймами** (PCM16 16 кГц вверх, 24 кГц вниз), управляющие события (`mode_switch`, `transcript_delta`, `barge_in`, `session_status`) — текстовыми JSON-фреймами.
+- **Backpressure:** на каждую активную сессию в Java — ограниченный буфер (`ArrayBlockingQueue`). При переполнении старые исходящие аудио-чанки дропаются, чтобы исключить рост задержки и OOM.
+- **Session Resumption:** бэкенд обрабатывает `session_resumption_update` и `go_away` от Google Live API и прозрачно переподключает апстрим без разрыва клиентской сессии.
+- **Динамический лор в голосе:** серверный tool call `lookup_lore(query)` + `send_context_update` для подкачки релевантного лора из Postgres прямо во время диалога.
+- **Фронтенд-аудио:** изолированный модуль `lib/audio` вне React-дерева, `AudioWorkletNode`, обязательные флаги микрофона (`echoCancellation`, `noiseSuppression`, `autoGainControl`), jitter buffer (~60–100 мс), мгновенный сброс буфера воспроизведения по сигналу `interrupted` (**barge-in**).
+
+---
+
+## 5. Контейнеризация, Docker Compose и инфраструктура
+
+**Главное требование:** весь проект (сборка и запуск бэкенда, фронтенда, БД и кодогенерация/проверки в CI) должен полностью собираться и запускаться в Docker-контейнерах без ручной настройки окружения на хосте.
+
+### Dockerfiles (multi-stage, BuildKit, non-root)
+- **`backend/Dockerfile`:**
+  - `build` stage: Gradle + кэш зависимостей (`--mount=type=cache`), сборка JAR;
+  - `aot` stage (для prod): training run на целевом образе `eclipse-temurin:25` той же архитектуры для генерации `/app/app.aot`;
+  - `runtime` stage: минимальный JRE/Temurin 25, непривилегированный пользователь, встроенный `HEALTHCHECK` на Spring Actuator `/actuator/health/readiness`.
+- **`frontend/Dockerfile`:**
+  - `build` stage: Node + `npm ci` + `npm run build` (Vite 8 / Rolldown);
+  - `dev` stage (target `dev`): Vite dev server с HMR для локальной разработки в контейнере;
+  - `prod` stage: `nginx:alpine` (non-root / `nginxinc/nginx-unprivileged:alpine`, ~6–8 МБ RAM), раздающий только статику `dist/` с `try_files $uri /index.html`, gzip/brotli и `HEALTHCHECK`. В продакшен-образе нет Node.js.
+- Обязательны аккуратные `.dockerignore` в `backend/` и `frontend/`.
+
+### Удобные Docker Compose файлы
+Создать разделённую, понятную и удобную конфигурацию с `.env.example` (все секреты и порты вынесены в `.env`):
+1. **`compose.yaml` (production / базовый):**
+   - Сервисы: `postgres` (`pgvector/pgvector:pg18` / `postgres:18.7` + `pgvector`), `backend` (образ из GHCR), `frontend` (статический образ из GHCR).
+   - Изолированная внутренняя сеть; наружу на `127.0.0.1` пробрасываются только локальные порты для уже работающего на VPS хостового **Caddy** (`/api/*` и `/ws/*` с `flush_interval -1` -> `backend`, `/` -> `frontend`).
+   - Жёсткие `healthcheck` и `depends_on: condition: service_healthy`.
+   - Ротация логов (`json-file`, `max-size: 10m`, `max-file: 3`) и лимиты памяти под VPS 2 ГБ RAM:
+     - `postgres`: `mem_limit: 512m`, `shared_buffers=256MB`, `work_mem=8MB`, `effective_cache_size=768MB`, `max_connections=30`, `synchronous_commit=on`.
+     - `backend`: `mem_limit: 768m`, `-Xmx384m`, `-XX:+UseCompactObjectHeaders`, `-XX:AOTCache=/app/app.aot`, G1GC, HikariCP pool 8–10.
+     - `frontend`: `mem_limit: 32m`.
+2. **`compose.dev.yaml` (локальная разработка):**
+   - Поднимает всё одной командой (`docker compose -f compose.dev.yaml up --build`): `postgres` (с проброшенным портом для IDE/DB-клиента), `backend` (с локальной сборкой, dev-профилем, JDWP debug-портом и `develop.watch` / быстрой пересборкой), `frontend` (target `dev` с HMR, проксированием `/api` и `/ws` на `backend` и `develop.watch`).
+   - Предусмотреть удобный сценарий запуска только БД (`docker compose -f compose.dev.yaml up postgres`), если разработчик хочет временно запустить `backend` из IntelliJ IDEA.
+3. **`deploy/Caddyfile.example`:** готовый фрагмент конфигурации для существующего Caddy на VPS.
+4. **CI/CD (GitHub Actions):** сборка multi-stage Docker-образов (`backend` с AOT training run + `frontend`), тесты на Testcontainers, валидация Orval-контракта и публикация в GHCR выполняются **строго в CI**. На VPS выполняется только `docker compose pull && docker compose up -d && docker image prune -f`.
+5. **Наблюдаемость:** структурированные JSON-логи с `traceId`/`sessionId` (Micrometer Observation), таблица `ai_usage_ledger`, профилирование по требованию через JFR (`jcmd`).
+
+---
+
+## 6. Дорожная карта реализации
+1. **Этап 1 — Фундамент, Docker и контракты:** монорепо (`backend/`, `frontend/`, `deploy/`), multi-stage `Dockerfile` для обоих сервисов, `compose.yaml`, `compose.dev.yaml`, `.env.example`, Gradle + Spring Boot 4.1 + Modulith + Flyway V1 + jOOQ + Testcontainers, Session Auth (OAuth2 + dev-логин), OpenAPI -> Orval, CI workflow и `deploy/Caddyfile.example`.
+2. **Этап 2 — Доменное ядро и Шпаргалка:** модули `campaign` и `character`, JSONB-схемы профиля, гибридный поиск по лору (`tsvector` + `pg_trgm` + `pgvector` через Outbox), UI карточек и «нулевой режим» (Шпаргалка перед игрой).
+3. **Этап 3 — Текстовые режимы и DirectorAnalyzer:** `ContextAssembler`, версионирование промптов, `ai_usage_ledger`, режимы «Блиц» и «Задачки на отыгрыш», разбор транскриптов с цитатами.
+4. **Этап 4 — Голосовой контур (Gemini 3.8 Live):** `AudioWorklet`-движок, `LiveVoiceGateway` с бинарным стримингом, backpressure, session resumption, `lookup_lore` и передачей завершённой сессии в Outbox-пайплайн разбора.
+
+---
+
+## 7. С чего начать прямо сейчас
+1. Проверь текущее состояние рабочей директории (пустой проект или уже есть каркас).
+2. Перед генерацией кода кратко согласуй со мной первый конкретный шаг из Этапа 1: структуру монорепо, Docker/Compose-контур (`compose.yaml` + `compose.dev.yaml`) и схему Flyway V1 со строгими `JSONB`-контрактами для `character`, `lore`, `prep_sessions` и `ai_usage_ledger`.
+3. Если видишь риск в версиях зависимостей или несовместимость между Spring Boot 4.1, jOOQ 3.20, Spring Modulith 2.x, `google-genai` 2.0 и базовыми Docker-образами (`eclipse-temurin:25`, `pgvector`) — проверь это до написания кода и сообщи явно.

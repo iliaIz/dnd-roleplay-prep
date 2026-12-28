@@ -1,0 +1,21 @@
+app:
+  auth:
+    dev-login-enabled: false
+
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+springdoc:
+  swagger-ui:
+    enabled: false
+
+logging:
+  structured:
+    format:
+      console: logstash
+  level:
+    root: INFO
+    com.dndprep: INFO

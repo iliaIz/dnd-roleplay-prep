@@ -1,0 +1,21 @@
+spring:
+  flyway:
+    enabled: true
+  modulith:
+    events:
+      jdbc:
+        schema-initialization:
+          enabled: false
+
+app:
+  public-base-url: http://localhost:5173
+  allowed-origins: http://localhost:5173,http://127.0.0.1:5173
+  auth:
+    dev-login-enabled: true
+  oauth2:
+    google:
+      client-id: ""
+      client-secret: ""
+    discord:
+      client-id: ""
+      client-secret: ""

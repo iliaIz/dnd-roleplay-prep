@@ -1,0 +1,102 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dnd_prep}
+      POSTGRES_USER: ${POSTGRES_USER:-dnd_prep}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=30
+      - -c
+      - synchronous_commit=on
+    volumes:
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-dnd_prep} -d $${POSTGRES_DB:-dnd_prep}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - dnd_internal
+    logging: *default-logging
+
+  backend:
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/dnd-roleplay-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: 768m
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-dnd_prep}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-dnd_prep}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 8
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 2
+      JAVA_TOOL_OPTIONS: "-Xmx384m -Xms128m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=96m -XX:+UseG1GC -XX:+UseCompactObjectHeaders -XX:AOTCache=/app/app.aot"
+      APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:?APP_PUBLIC_BASE_URL is required}
+      APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:?APP_ALLOWED_ORIGINS is required}
+      APP_AUTH_DEV_LOGIN_ENABLED: "false"
+      APP_COOKIE_SECURE: "true"
+      APP_OAUTH2_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      APP_OAUTH2_GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      APP_OAUTH2_DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      APP_OAUTH2_DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - dnd_internal
+    logging: *default-logging
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:?GHCR_OWNER is required}/dnd-roleplay-frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    mem_limit: 32m
+    ports:
+      - "127.0.0.1:${FRONTEND_PROD_PORT:-3000}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - dnd_internal
+    logging: *default-logging
+
+volumes:
+  pg_data:
+
+networks:
+  dnd_internal:
+    driver: bridge
