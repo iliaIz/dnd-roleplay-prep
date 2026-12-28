@@ -111,6 +111,8 @@ jobs:
       - name: Install frontend dependencies and Playwright Chromium
         working-directory: frontend
         run: |
+          # The dev stack bind-mounts ./frontend and creates a root-owned node_modules mount point on the host.
+          sudo rm -rf node_modules
           npm ci
           npx playwright install --with-deps chromium
 
