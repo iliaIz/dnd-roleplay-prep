@@ -234,3 +234,61 @@ export const CreateLoreEntryResponse = zod.object({
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 
+export const SearchLoreParams = zod.object({
+  "campaignId": zod.uuid()
+})
+
+export const searchLoreQueryQMin = 1;
+export const searchLoreQueryQMax = 200;
+
+export const searchLoreQueryTagMin = 1;
+export const searchLoreQueryTagMax = 50;
+
+export const searchLoreQueryPageDefault = 0;
+export const searchLoreQueryPageMin = 0;
+
+export const searchLoreQuerySizeDefault = 20;
+export const searchLoreQuerySizeMin = 1;
+export const searchLoreQuerySizeMax = 100;
+
+
+
+export const SearchLoreQueryParams = zod.object({
+  "q": zod.string().min(searchLoreQueryQMin).max(searchLoreQueryQMax).describe('Trimmed; blank or longer than 200 chars -> 400.'),
+  "entryType": zod.enum(['NPC', 'LOCATION', 'FACTION', 'EVENT', 'SECRET']).optional(),
+  "tag": zod.string().min(searchLoreQueryTagMin).max(searchLoreQueryTagMax).optional().describe('Normalized on the server (trim + lowercase).'),
+  "page": zod.int().min(searchLoreQueryPageMin).default(searchLoreQueryPageDefault),
+  "size": zod.int().min(searchLoreQuerySizeMin).max(searchLoreQuerySizeMax).default(searchLoreQuerySizeDefault)
+})
+
+export const searchLoreResponseItemsItemScoreExclusiveMin = 0;
+
+export const searchLoreResponseItemsItemMatchedByMin = 1;
+
+export const searchLoreResponseItemsItemSnippetMax = 240;
+
+export const searchLoreResponsePageMin = 0;
+
+export const searchLoreResponseSizeMin = 1;
+export const searchLoreResponseSizeMax = 100;
+
+export const searchLoreResponseTotalMin = 0;
+
+
+
+export const SearchLoreResponse = zod.object({
+  "items": zod.array(zod.object({
+  "entryId": zod.uuid(),
+  "title": zod.string(),
+  "entryType": zod.enum(['NPC', 'LOCATION', 'FACTION', 'EVENT', 'SECRET']),
+  "tags": zod.array(zod.string()),
+  "pinned": zod.boolean(),
+  "score": zod.number().gt(searchLoreResponseItemsItemScoreExclusiveMin),
+  "matchedBy": zod.array(zod.enum(['FTS', 'TRGM', 'VECTOR'])).min(searchLoreResponseItemsItemMatchedByMin),
+  "snippet": zod.string().max(searchLoreResponseItemsItemSnippetMax)
+})),
+  "page": zod.int().min(searchLoreResponsePageMin),
+  "size": zod.int().min(searchLoreResponseSizeMin).max(searchLoreResponseSizeMax),
+  "total": zod.int().min(searchLoreResponseTotalMin)
+})
+

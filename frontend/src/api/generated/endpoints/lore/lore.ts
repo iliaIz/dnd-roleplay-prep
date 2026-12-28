@@ -31,8 +31,10 @@ import type {
   LoreEntryCreateRequest,
   LoreEntryPage,
   LoreEntryUpdateRequest,
+  LoreSearchPage,
   NotFoundResponse,
   PreconditionFailedResponse,
+  SearchLoreParams,
   TooManyRequestsResponse,
   UnauthorizedResponse,
   ValidationErrorResponse
@@ -666,3 +668,140 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getCreateLoreEntryMutationOptions(options), queryClient);
     }
+    export type searchLoreResponse200 = {
+  data: LoreSearchPage
+  status: 200
+}
+
+export type searchLoreResponse400 = {
+  data: ValidationErrorResponse
+  status: 400
+}
+
+export type searchLoreResponse401 = {
+  data: UnauthorizedResponse
+  status: 401
+}
+
+export type searchLoreResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type searchLoreResponseSuccess = (searchLoreResponse200) & {
+  headers: Headers;
+};
+export type searchLoreResponseError = (searchLoreResponse400 | searchLoreResponse401 | searchLoreResponse404) & {
+  headers: Headers;
+};
+
+export type searchLoreResponse = (searchLoreResponseSuccess | searchLoreResponseError)
+
+export const getSearchLoreUrl = (campaignId: string,
+    params: SearchLoreParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/campaigns/${campaignId}/lore/search?${stringifiedParams}` : `/api/v1/campaigns/${campaignId}/lore/search`
+}
+
+export const searchLore = async (campaignId: string,
+    params: SearchLoreParams, options?: Parameters<typeof customFetch>[1]): Promise<searchLoreResponse> => {
+
+  return customFetch<searchLoreResponse>(getSearchLoreUrl(campaignId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getSearchLoreQueryKey = (campaignId: string,
+    params?: SearchLoreParams,) => {
+    return [
+    `/api/v1/campaigns/${campaignId}/lore/search`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getSearchLoreQueryOptions = <TData = Awaited<ReturnType<typeof searchLore>>, TError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse>(campaignId: string,
+    params: SearchLoreParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSearchLoreQueryKey(campaignId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof searchLore>>> = ({ signal }) => searchLore(campaignId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: campaignId !== null && campaignId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SearchLoreQueryResult = NonNullable<Awaited<ReturnType<typeof searchLore>>>
+export type SearchLoreQueryError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse
+
+
+export function useSearchLore<TData = Awaited<ReturnType<typeof searchLore>>, TError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse>(
+ campaignId: string,
+    params: SearchLoreParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchLore>>,
+          TError,
+          Awaited<ReturnType<typeof searchLore>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSearchLore<TData = Awaited<ReturnType<typeof searchLore>>, TError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse>(
+ campaignId: string,
+    params: SearchLoreParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchLore>>,
+          TError,
+          Awaited<ReturnType<typeof searchLore>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSearchLore<TData = Awaited<ReturnType<typeof searchLore>>, TError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse>(
+ campaignId: string,
+    params: SearchLoreParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSearchLore<TData = Awaited<ReturnType<typeof searchLore>>, TError = ValidationErrorResponse | UnauthorizedResponse | NotFoundResponse>(
+ campaignId: string,
+    params: SearchLoreParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof searchLore>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSearchLoreQueryOptions(campaignId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+

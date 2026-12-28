@@ -9,4 +9,7 @@ interface EmbeddingGateway {
     String model();
 
     EmbeddingResult embed(String text);
+
+    /** Synchronous query embedding with a short per-request timeout; failures propagate to the caller. */
+    EmbeddingResult embedForSearch(String text);
 }

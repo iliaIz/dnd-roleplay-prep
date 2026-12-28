@@ -51,7 +51,7 @@ class CheatSheetIntegrationTest extends AbstractHttpIntegrationTest {
     @DynamicPropertySource
     static void gemini(DynamicPropertyRegistry registry) {
         registry.add("app.gemini.base-url", GEMINI::baseUrl);
-        registry.add("app.gemini.api-key", () -> "test-dummy-key");
+        registry.add("app.gemini.api-key", () -> "");
     }
 
     @AfterAll

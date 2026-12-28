@@ -20,6 +20,7 @@ class GeminiEmbeddingGateway implements EmbeddingGateway, DisposableBean {
     static final String MODEL = "gemini-embedding-001";
     static final int DIMENSIONS = 768;
     private static final int TIMEOUT_MS = 5_000;
+    static final int SEARCH_TIMEOUT_MS = 1_000;
 
     private final @Nullable Client client;
 
@@ -57,13 +58,24 @@ class GeminiEmbeddingGateway implements EmbeddingGateway, DisposableBean {
 
     @Override
     public EmbeddingResult embed(String text) {
+        return embed(text, null);
+    }
+
+    @Override
+    public EmbeddingResult embedForSearch(String text) {
+        // Request-level timeout keeps the document-embedding default of 5s untouched.
+        return embed(text, SEARCH_TIMEOUT_MS);
+    }
+
+    private EmbeddingResult embed(String text, @Nullable Integer timeoutMs) {
         if (client == null) {
             throw new IllegalStateException("Gemini embedding gateway is unavailable");
         }
-        var config = EmbedContentConfig.builder()
-            .outputDimensionality(DIMENSIONS)
-            .build();
-        var response = client.models.embedContent(MODEL, text, config);
+        var config = EmbedContentConfig.builder().outputDimensionality(DIMENSIONS);
+        if (timeoutMs != null) {
+            config.httpOptions(HttpOptions.builder().timeout(timeoutMs).build());
+        }
+        var response = client.models.embedContent(MODEL, text, config.build());
         var embeddings = response.embeddings().orElse(List.of());
         if (embeddings.size() != 1) {
             throw new IllegalStateException("Expected 1 embedding, got " + embeddings.size());

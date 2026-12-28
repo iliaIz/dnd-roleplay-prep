@@ -55,6 +55,22 @@ public class OpenApiConfig {
     }
 
     @Bean
+    OpenApiCustomizer loreSearchExclusiveMinimum() {
+        return api -> {
+            Schema<?> item = api.getComponents().getSchemas().get("LoreSearchItem");
+            if (item == null || item.getProperties() == null) {
+                return;
+            }
+            Schema<?> score = (Schema<?>) item.getProperties().get("score");
+            if (score != null) {
+                // OpenAPI 3.1 expresses exclusive bounds numerically; swagger-core ignores the 3.0 boolean flag.
+                score.setMinimum(null);
+                score.setExclusiveMinimumValue(BigDecimal.ZERO);
+            }
+        };
+    }
+
+    @Bean
     OpenApiCustomizer problemDetailExtensions() {
         return api -> {
             Schema<?> schema = api.getComponents().getSchemas().get("ProblemDetail");
