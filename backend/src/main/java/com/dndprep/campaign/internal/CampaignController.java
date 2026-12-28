@@ -1,7 +1,5 @@
 package com.dndprep.campaign.internal;
 
-import static com.dndprep.shared.web.ProblemDetailExceptionHandler.validationProblem;
-
 import com.dndprep.identity.CurrentUserProvider;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -14,16 +12,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,16 +26,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.method.annotation.HandlerMethodValidationException;
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import tools.jackson.core.JacksonException;
 
 @RestController
 @RequestMapping(value = "/api/v1/campaigns", produces = MediaType.APPLICATION_JSON_VALUE)
 @Tag(name = "Campaigns")
 @SecurityRequirement(name = "sessionCookie")
 @ApiResponse(responseCode = "401", ref = "#/components/responses/Unauthorized")
-class CampaignController {
+class CampaignController extends CampaignRequestErrors {
 
     private final CurrentUserProvider users;
     private final CampaignRepository campaigns;
@@ -107,40 +97,5 @@ class CampaignController {
 
     private UUID ownerId() {
         return users.requireCurrentUser().userId();
-    }
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    ProblemDetail unreadableBody(HttpMessageNotReadableException ex) {
-        String field = "body";
-        if (ex.getCause() instanceof JacksonException error && !error.getPath().isEmpty()) {
-            StringBuilder path = new StringBuilder();
-            for (var entry : error.getPath()) {
-                if (entry.getPropertyName() != null) {
-                    if (!path.isEmpty()) {
-                        path.append('.');
-                    }
-                    path.append(entry.getPropertyName());
-                } else {
-                    path.append('[').append(entry.getIndex()).append(']');
-                }
-            }
-            field = path.toString();
-        }
-        return validationProblem(Map.of(field, "Invalid JSON or unexpected field"));
-    }
-
-    @ExceptionHandler(HandlerMethodValidationException.class)
-    ProblemDetail invalidPage(HandlerMethodValidationException ex) {
-        Map<String, String> errors = new LinkedHashMap<>();
-        for (var result : ex.getParameterValidationResults()) {
-            errors.put(result.getMethodParameter().getParameterName(),
-                result.getResolvableErrors().getFirst().getDefaultMessage());
-        }
-        return validationProblem(errors);
-    }
-
-    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    ProblemDetail invalidParameter(MethodArgumentTypeMismatchException ex) {
-        return validationProblem(Map.of(ex.getName(), "Invalid parameter"));
     }
 }
