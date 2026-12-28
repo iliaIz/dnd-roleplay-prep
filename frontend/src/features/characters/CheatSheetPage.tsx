@@ -28,8 +28,9 @@ export function CheatSheetPage() {
   const missing = !valid || (query.error instanceof ApiError && query.error.status === 404);
 
   useEffect(() => {
-    if (valid && campaignId) rememberLastCharacter(campaignId, characterId);
-  }, [valid, campaignId, characterId]);
+    // Only remember a character after its cheat sheet actually loaded, so a broken link cannot overwrite the home shortcut.
+    if (sheet && campaignId) rememberLastCharacter(campaignId, characterId);
+  }, [sheet, campaignId, characterId]);
 
   return (
     <AppShell userDisplayName={user.displayName}>

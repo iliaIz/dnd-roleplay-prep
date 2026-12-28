@@ -78,3 +78,9 @@ app:
     api-key: ${GEMINI_API_KEY:}
     api-version: v1beta
     base-url: ${GEMINI_BASE_URL:}
+  ai:
+    embedding-retry:
+      enabled: ${APP_EMBEDDING_RETRY_ENABLED:true}
+      interval: ${APP_EMBEDDING_RETRY_INTERVAL:PT15S}
+      initial-delay: ${APP_EMBEDDING_RETRY_INITIAL_DELAY:PT15S}
+      base-delay: ${APP_EMBEDDING_RETRY_BASE_DELAY:PT5S}

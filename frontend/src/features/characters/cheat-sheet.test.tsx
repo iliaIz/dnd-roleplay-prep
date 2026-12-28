@@ -171,6 +171,7 @@ describe('Cheat sheet', () => {
     expect(await screen.findByRole('heading', { name: 'Шпаргалка не найдена' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Ядро личности' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Редактировать персонажа' })).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(LAST_CHARACTER_STORAGE_KEY)).toBeNull();
   });
 
   it('does not call the API when the cheat sheet is opened without a valid campaign id', async () => {
@@ -178,5 +179,6 @@ describe('Cheat sheet', () => {
 
     expect(await screen.findByRole('heading', { name: 'Шпаргалка не найдена' })).toBeVisible();
     expect(request).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(LAST_CHARACTER_STORAGE_KEY)).toBeNull();
   });
 });

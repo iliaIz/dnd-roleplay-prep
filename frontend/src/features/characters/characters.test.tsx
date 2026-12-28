@@ -11,7 +11,7 @@ import type {
   CharacterUpdateRequest,
 } from '@/api/generated/models';
 import { router } from '@/router';
-import { toUpdateCharacterPayload } from './character-utils';
+import { LAST_CHARACTER_STORAGE_KEY, toUpdateCharacterPayload } from './character-utils';
 
 const campaignId = 'a7e7e0ca-6347-47cb-9e93-eab4fea56f35';
 const characterId = '55555555-5555-4555-8555-555555555555';
@@ -131,6 +131,7 @@ afterEach(() => {
   request.mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 describe('Characters', () => {
@@ -533,11 +534,13 @@ describe('Characters', () => {
     expect(await screen.findByRole('heading', { name: 'Персонаж не найден' })).toBeVisible();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Шпаргалка' })).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(LAST_CHARACTER_STORAGE_KEY)).toBeNull();
   });
 
   it('does not call the API when the editor is opened without a valid campaign id', async () => {
     openPage(`/characters/${characterId}`, () => undefined);
     expect(await screen.findByRole('heading', { name: 'Персонаж не найден' })).toBeVisible();
     expect(request).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(LAST_CHARACTER_STORAGE_KEY)).toBeNull();
   });
 });

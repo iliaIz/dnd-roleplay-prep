@@ -21,3 +21,7 @@ app:
     discord:
       client-id: ""
       client-secret: ""
+  ai:
+    embedding-retry:
+      enabled: false
+      base-delay: PT0S

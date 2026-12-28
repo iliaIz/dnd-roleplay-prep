@@ -28,8 +28,9 @@ export function CharacterPage() {
   const missing = !valid || (query.error instanceof ApiError && query.error.status === 404);
 
   useEffect(() => {
-    if (valid && campaignId) rememberLastCharacter(campaignId, characterId);
-  }, [valid, campaignId, characterId]);
+    // Only remember a character after it actually loaded, so a broken link cannot overwrite the home shortcut.
+    if (character && campaignId) rememberLastCharacter(campaignId, characterId);
+  }, [character, campaignId, characterId]);
 
   return (
     <AppShell userDisplayName={user.displayName}>

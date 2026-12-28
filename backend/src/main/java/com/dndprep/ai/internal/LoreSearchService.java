@@ -29,6 +29,8 @@ class LoreSearchService {
     static final String PROMPT_VERSION = "lore-search-v1";
     static final int MAX_QUERY_LENGTH = 200;
     static final int MIN_PER_BRANCH = 50;
+    // Campaigns hold at most ~500 lore entries; cap per-branch candidates so absurd page numbers cannot force unbounded fetches.
+    static final int MAX_PER_BRANCH = 1000;
     static final int RRF_K = 60;
 
     private static final Logger log = LoggerFactory.getLogger(LoreSearchService.class);
@@ -84,9 +86,9 @@ class LoreSearchService {
         return query;
     }
 
-    private static int perBranchLimit(int page, int size) {
+    static int perBranchLimit(int page, int size) {
         long needed = (long) page * size + size;
-        return (int) Math.min(Integer.MAX_VALUE, Math.max(MIN_PER_BRANCH, needed));
+        return (int) Math.min(MAX_PER_BRANCH, Math.max(MIN_PER_BRANCH, needed));
     }
 
     private float @Nullable [] embedQuery(UUID ownerId, UUID campaignId, String query) {
