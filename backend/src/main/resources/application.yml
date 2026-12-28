@@ -77,3 +77,4 @@ app:
   gemini:
     api-key: ${GEMINI_API_KEY:}
     api-version: v1beta
+    base-url: ${GEMINI_BASE_URL:}
