@@ -5,6 +5,7 @@ import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.modulith.events.EventPublication;
 import org.springframework.modulith.events.IncompleteEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Component;
  * so it is never resubmitted again.
  */
 @Component
+@Profile("!aot-training")
 class LoreEmbeddingRetryScheduler {
 
     private static final int MAX_BACKOFF_SHIFT = 20;

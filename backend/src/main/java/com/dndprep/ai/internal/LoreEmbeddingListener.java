@@ -5,6 +5,7 @@ import com.dndprep.campaign.LoreEntryContentChanged;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.modulith.events.EventPublication;
 import org.springframework.modulith.events.core.EventPublicationRepository;
@@ -15,6 +16,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
+@Profile("!aot-training")
 class LoreEmbeddingListener {
 
     static final String LISTENER_ID = "ai.lore-embedding";
