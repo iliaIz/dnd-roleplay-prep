@@ -28,6 +28,6 @@ public record AppProperties(
         }
     }
 
-    public record GeminiProperties(String apiKey, String apiVersion) {
+    public record GeminiProperties(String apiKey, String apiVersion, String baseUrl) {
     }
 }
