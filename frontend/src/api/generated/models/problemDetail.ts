@@ -5,13 +5,16 @@
  * Modular monolith API for character roleplay preparation, lore search, and live coaching.
  * OpenAPI spec version: 0.1.0
  */
-import type { ProblemDetailProperties } from './problemDetailProperties.ts';
+import type { ProblemDetailErrors } from './problemDetailErrors.ts';
 
 export interface ProblemDetail {
   type?: string;
-  title?: string;
-  status?: number;
+  title: string;
+  status: number;
   detail?: string;
   instance?: string;
-  properties?: ProblemDetailProperties;
+  traceId?: string;
+  errors?: ProblemDetailErrors;
+  /** @minimum 1 */
+  currentVersion?: number;
 }

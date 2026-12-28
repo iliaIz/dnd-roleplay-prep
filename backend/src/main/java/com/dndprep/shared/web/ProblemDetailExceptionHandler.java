@@ -18,16 +18,28 @@ public class ProblemDetailExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        for (FieldError err : ex.getBindingResult().getFieldErrors()) {
+            fieldErrors.putIfAbsent(err.getField(), err.getDefaultMessage() != null ? err.getDefaultMessage() : "invalid");
+        }
+        return validationProblem(fieldErrors);
+    }
+
+    public static ProblemDetail validationProblem(Map<String, String> fieldErrors) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
             "Request validation failed"
         );
         problem.setTitle("Validation Error");
-        Map<String, String> fieldErrors = new LinkedHashMap<>();
-        for (FieldError err : ex.getBindingResult().getFieldErrors()) {
-            fieldErrors.putIfAbsent(err.getField(), err.getDefaultMessage() != null ? err.getDefaultMessage() : "invalid");
-        }
         problem.setProperty("errors", fieldErrors);
+        attachTraceId(problem);
+        return problem;
+    }
+
+    @ExceptionHandler(PreconditionFailedException.class)
+    public ProblemDetail handleVersionMismatch(PreconditionFailedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PRECONDITION_FAILED, ex.getMessage());
+        problem.setProperty("currentVersion", ex.currentVersion());
         attachTraceId(problem);
         return problem;
     }
