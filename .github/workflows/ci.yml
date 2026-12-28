@@ -99,9 +99,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start dev stack in Docker (postgres + backend + frontend)
-        run: docker compose -f compose.dev.yaml up -d --build --wait
-
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -111,10 +108,14 @@ jobs:
       - name: Install frontend dependencies and Playwright Chromium
         working-directory: frontend
         run: |
-          # The dev stack bind-mounts ./frontend and creates a root-owned node_modules mount point on the host.
-          sudo rm -rf node_modules
+          # Install on the host before the stack starts: the dev stack bind-mounts ./frontend
+          # and mounts a named volume over ./frontend/node_modules, so host dependencies must
+          # already exist and must not be modified while Vite is running.
           npm ci
           npx playwright install --with-deps chromium
+
+      - name: Start dev stack in Docker (postgres + backend + frontend)
+        run: docker compose -f compose.dev.yaml up -d --build --wait
 
       - name: Run Playwright smoke tests against the dev stack
         working-directory: frontend
