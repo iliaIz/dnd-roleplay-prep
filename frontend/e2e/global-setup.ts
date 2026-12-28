@@ -56,6 +56,7 @@ export default async function globalSetup(): Promise<void> {
             [...new Set(badResponses)].slice(0, 5).join(', ') || 'none'
           }; console errors: ${consoleErrors.slice(0, 3).join(' | ') || 'none'}`,
         );
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
       }
     }
 
