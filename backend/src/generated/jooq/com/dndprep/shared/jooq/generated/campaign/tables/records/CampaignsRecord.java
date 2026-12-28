@@ -120,6 +120,20 @@ public class CampaignsRecord extends UpdatableRecordImpl<CampaignsRecord> {
         return (OffsetDateTime) get(6);
     }
 
+    /**
+     * Setter for <code>campaign.campaigns.version</code>.
+     */
+    public void setVersion(Integer value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>campaign.campaigns.version</code>.
+     */
+    public Integer getVersion() {
+        return (Integer) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -143,7 +157,7 @@ public class CampaignsRecord extends UpdatableRecordImpl<CampaignsRecord> {
     /**
      * Create a detached, initialised CampaignsRecord
      */
-    public CampaignsRecord(UUID id, UUID ownerId, String title, String tone, JSONB worldLaws, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public CampaignsRecord(UUID id, UUID ownerId, String title, String tone, JSONB worldLaws, OffsetDateTime createdAt, OffsetDateTime updatedAt, Integer version) {
         super(Campaigns.CAMPAIGNS);
 
         setId(id);
@@ -153,6 +167,7 @@ public class CampaignsRecord extends UpdatableRecordImpl<CampaignsRecord> {
         setWorldLaws(worldLaws);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setVersion(version);
         resetTouchedOnNotNull();
     }
 }

@@ -162,6 +162,20 @@ public class CharactersRecord extends UpdatableRecordImpl<CharactersRecord> {
         return (OffsetDateTime) get(9);
     }
 
+    /**
+     * Setter for <code>character.characters.version</code>.
+     */
+    public void setVersion(Integer value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>character.characters.version</code>.
+     */
+    public Integer getVersion() {
+        return (Integer) get(10);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -185,7 +199,7 @@ public class CharactersRecord extends UpdatableRecordImpl<CharactersRecord> {
     /**
      * Create a detached, initialised CharactersRecord
      */
-    public CharactersRecord(UUID id, UUID campaignId, UUID ownerId, String name, String archetype, JSONB coreIdentity, JSONB voiceProfile, JSONB sessionState, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public CharactersRecord(UUID id, UUID campaignId, UUID ownerId, String name, String archetype, JSONB coreIdentity, JSONB voiceProfile, JSONB sessionState, OffsetDateTime createdAt, OffsetDateTime updatedAt, Integer version) {
         super(Characters.CHARACTERS);
 
         setId(id);
@@ -198,6 +212,7 @@ public class CharactersRecord extends UpdatableRecordImpl<CharactersRecord> {
         setSessionState(sessionState);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setVersion(version);
         resetTouchedOnNotNull();
     }
 }

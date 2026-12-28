@@ -100,6 +100,11 @@ public class Campaigns extends TableImpl<CampaignsRecord> {
      */
     public final TableField<CampaignsRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>campaign.campaigns.version</code>.
+     */
+    public final TableField<CampaignsRecord, Integer> VERSION = createField(DSL.name("version"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("1"), SQLDataType.INTEGER)), this, "");
+
     private Campaigns(Name alias, Table<CampaignsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -224,6 +229,7 @@ public class Campaigns extends TableImpl<CampaignsRecord> {
     public List<Check<CampaignsRecord>> getChecks() {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("campaigns_title_check"), "((char_length(TRIM(BOTH FROM title)) > 0))", true),
+            Internal.createCheck(this, DSL.name("campaigns_version_chk"), "((version >= 1))", true),
             Internal.createCheck(this, DSL.name("campaigns_world_laws_contract_chk"), "(((jsonb_typeof(world_laws) = 'object'::text) AND (jsonb_typeof((world_laws -> 'schema_version'::text)) = 'number'::text) AND (jsonb_typeof((world_laws -> 'laws'::text)) = 'array'::text) AND (jsonb_typeof((world_laws -> 'taboos'::text)) = 'array'::text) AND (jsonb_typeof((world_laws -> 'atmosphere'::text)) = 'string'::text)))", true)
         );
     }

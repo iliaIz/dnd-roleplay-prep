@@ -116,6 +116,11 @@ public class Characters extends TableImpl<CharactersRecord> {
      */
     public final TableField<CharactersRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>character.characters.version</code>.
+     */
+    public final TableField<CharactersRecord, Integer> VERSION = createField(DSL.name("version"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("1"), SQLDataType.INTEGER)), this, "");
+
     private Characters(Name alias, Table<CharactersRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -254,6 +259,7 @@ public class Characters extends TableImpl<CharactersRecord> {
             Internal.createCheck(this, DSL.name("characters_core_identity_contract_chk"), "(((jsonb_typeof(core_identity) = 'object'::text) AND (jsonb_typeof((core_identity -> 'schema_version'::text)) = 'number'::text) AND (jsonb_typeof((core_identity -> 'goal'::text)) = 'string'::text) AND (jsonb_typeof((core_identity -> 'wound'::text)) = 'string'::text) AND (jsonb_typeof((core_identity -> 'principles'::text)) = 'array'::text) AND (jsonb_typeof((core_identity -> 'fears'::text)) = 'array'::text) AND (jsonb_typeof((core_identity -> 'anti_patterns'::text)) = 'array'::text)))", true),
             Internal.createCheck(this, DSL.name("characters_name_check"), "((char_length(TRIM(BOTH FROM name)) > 0))", true),
             Internal.createCheck(this, DSL.name("characters_session_state_contract_chk"), "(((jsonb_typeof(session_state) = 'object'::text) AND (jsonb_typeof((session_state -> 'schema_version'::text)) = 'number'::text) AND (jsonb_typeof((session_state -> 'emotional_tone'::text)) = 'string'::text) AND (jsonb_typeof((session_state -> 'active_hooks'::text)) = 'array'::text)))", true),
+            Internal.createCheck(this, DSL.name("characters_version_chk"), "((version >= 1))", true),
             Internal.createCheck(this, DSL.name("characters_voice_profile_contract_chk"), "(((jsonb_typeof(voice_profile) = 'object'::text) AND (jsonb_typeof((voice_profile -> 'schema_version'::text)) = 'number'::text) AND (jsonb_typeof((voice_profile -> 'pace'::text)) = 'string'::text) AND (jsonb_typeof((voice_profile -> 'favorite_phrases'::text)) = 'array'::text) AND (jsonb_typeof((voice_profile -> 'verbal_tics'::text)) = 'array'::text) AND (jsonb_typeof((voice_profile -> 'physical_habits'::text)) = 'array'::text)))", true)
         );
     }
