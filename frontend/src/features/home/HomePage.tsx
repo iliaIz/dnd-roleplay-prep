@@ -1,5 +1,5 @@
-import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { BookOpen, Compass, MessageSquareText, Target } from 'lucide-react';
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
+import { BookOpen, ChevronRight, Compass, MapIcon, MessageSquareText, Target } from 'lucide-react';
 import { useState } from 'react';
 import { getGetCurrentUserQueryKey, useLogout } from '@/api/generated/endpoints';
 import { AppShell } from '@/components/layout/AppShell';
@@ -75,6 +75,17 @@ export function HomePage() {
           Не удалось выйти из сессии. Попробуйте ещё раз.
         </p>
       )}
+
+      <Link to="/campaigns" className="mt-6 block rounded-xl">
+        <Card className="flex items-center gap-4 hover:border-[var(--accent-brand)]">
+          <MapIcon className="size-6 shrink-0 text-[var(--accent-brand)]" aria-hidden="true" />
+          <div className="flex-1">
+            <h2 className="font-semibold">Кампании</h2>
+            <p className="text-sm text-[var(--ink-muted)]">Тон, законы мира, табу и атмосфера.</p>
+          </div>
+          <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
+        </Card>
+      </Link>
 
       <section aria-labelledby="upcoming-modes-heading" className="mt-8 space-y-4">
         <h2 id="upcoming-modes-heading" className="text-base font-semibold">
