@@ -8,13 +8,18 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,6 +35,7 @@ public final class GeminiStubServer implements AutoCloseable {
     private static final int DEFAULT_CANDIDATE_TOKENS = 20;
 
     private final HttpServer server;
+    private final GeminiLiveStubServer live;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final List<Request> journal = new CopyOnWriteArrayList<>();
     private final Queue<TextResponse> textQueue = new ConcurrentLinkedQueue<>();
@@ -44,6 +50,7 @@ public final class GeminiStubServer implements AutoCloseable {
         server.setExecutor(executor);
         server.createContext("/", this::handle);
         server.start();
+        live = new GeminiLiveStubServer();
     }
 
     public String baseUrl() {
@@ -99,6 +106,271 @@ public final class GeminiStubServer implements AutoCloseable {
         textQueue.clear();
         reply = new Reply(200, Duration.ZERO, new TextResponse(DEFAULT_TEXT, DEFAULT_PROMPT_TOKENS, DEFAULT_CANDIDATE_TOKENS));
         journal.clear();
+        live.reset();
+    }
+
+    // --- Gemini Live loopback WebSocket mode ------------------------------------------------
+
+    /** Base URL ({@code ws://127.0.0.1:<port>}) of the loopback RFC 6455 Gemini Live stub. */
+    public String liveBaseUrl() {
+        return live.baseUrl();
+    }
+
+    /** Full Gemini Live WebSocket URL ({@code ws://127.0.0.1:<port>/ws/...BidiGenerateContent}). */
+    public String liveUrl() {
+        return live.url();
+    }
+
+    /** HTTP-scheme view of the live stub base URL for wiring {@code app.gemini.base-url} (http → ws in transport). */
+    public String liveHttpBaseUrl() {
+        return live.httpBaseUrl();
+    }
+
+    /** API key accepted on {@code x-goog-api-key}; defaults to {@link GeminiLiveStubServer#DEFAULT_API_KEY}. */
+    public void liveExpectApiKey(String apiKey) {
+        live.expectApiKey(apiKey);
+    }
+
+    /** When enabled (default), every inbound {@code setup} frame is acknowledged with {@code setupComplete}. */
+    public void liveSetAutoSetupComplete(boolean enabled) {
+        live.setAutoSetupComplete(enabled);
+    }
+
+    /** Rejects the next {@code count} WebSocket upgrades with the given HTTP status (handshake error injection). */
+    public void liveFailNextHandshakes(int count, int httpStatus) {
+        live.failNextHandshakes(count, httpStatus);
+    }
+
+    /** Once {@code acceptedConnections} upgrades succeeded, rejects every later upgrade (fail after N reconnects). */
+    public void liveFailHandshakesAfter(int acceptedConnections, int httpStatus) {
+        live.failHandshakesAfter(acceptedConnections, httpStatus);
+    }
+
+    /** Loads a reusable scenario fixture from {@code classpath:/ai/transcripts/<name>.json}. */
+    public void enqueueLiveScenario(String fixtureName) {
+        live.enqueueScenario(GeminiLiveStubServer.loadFixture(fixtureName));
+    }
+
+    /** Registers steps from an inline scenario JSON ({@code {"steps":[{"trigger":...,"send":[...]}]}}). */
+    public void enqueueLiveScenario(JsonNode scenario) {
+        live.enqueueScenario(scenario);
+    }
+
+    /**
+     * Queues JSON messages sent when an inbound frame of the given trigger type is received
+     * ({@code connect}, {@code setup}, {@code realtimeInput}, {@code clientContent}, {@code toolResponse},
+     * {@code contextUpdate} or {@code *}). Each matching inbound frame consumes the next queued step for
+     * that trigger type, in order.
+     */
+    public void enqueueLiveMessages(String trigger, String... jsonMessages) {
+        live.enqueueMessages(trigger, jsonMessages);
+    }
+
+    /** Queues JSON messages (as Jackson nodes) triggered by an inbound frame type. */
+    public void enqueueLiveMessages(String trigger, JsonNode... messages) {
+        live.enqueueMessages(trigger, Arrays.stream(messages).map(GeminiStubServer::writeJson).toList());
+    }
+
+    /** Drops the triggering connection abruptly (TCP drop without a close frame). */
+    public void enqueueLiveDrop(String trigger) {
+        live.enqueueDrop(trigger);
+    }
+
+    /** Closes the triggering connection with a WebSocket close frame. */
+    public void enqueueLiveClose(String trigger, int closeCode, String reason) {
+        live.enqueueClose(trigger, closeCode, reason);
+    }
+
+    /** Sends a JSON message to the most recently opened connection (e.g. mid-stream {@code goAway}). */
+    public boolean sendLiveMessage(String jsonMessage) {
+        return live.sendToLatest(jsonMessage);
+    }
+
+    /** Sends a JSON message to every open live connection. */
+    public int broadcastLiveMessage(String jsonMessage) {
+        return live.broadcast(jsonMessage);
+    }
+
+    /** Abruptly drops every open live connection (TCP RST, no close frame). */
+    public void dropLiveConnections() {
+        live.dropAll();
+    }
+
+    /** Closes every open live connection with a WebSocket close frame. */
+    public void closeLiveConnections(int closeCode, String reason) {
+        live.closeAll(closeCode, reason);
+    }
+
+    public List<LiveFrame> liveFrames() {
+        return live.frames();
+    }
+
+    public List<LiveFrame> liveFrames(String type) {
+        return live.frames(type);
+    }
+
+    /** Waits for a journaled inbound frame matching the predicate; throws {@link AssertionError} on timeout. */
+    public LiveFrame awaitLiveEvent(Predicate<LiveFrame> predicate, Duration timeout) {
+        return live.awaitEvent(predicate, timeout);
+    }
+
+    /** Waits for the first journaled inbound frame of the given type; throws {@link AssertionError} on timeout. */
+    public LiveFrame awaitLiveFrame(String type, Duration timeout) {
+        return live.awaitEvent(frame -> frame.type().equals(type), timeout);
+    }
+
+    /** Waits until at least {@code expected} inbound frames of the given type are journaled; throws {@link AssertionError} on timeout. */
+    public void awaitLiveFrameCount(String type, int expected, Duration timeout) {
+        live.awaitFrameCount(type, expected, timeout);
+    }
+
+    /** Waits until at least {@code expected} WebSocket upgrades were accepted; throws {@link AssertionError} on timeout. */
+    public void awaitLiveConnectionCount(int expected, Duration timeout) {
+        live.awaitConnectionCount(expected, timeout);
+    }
+
+    public int liveConnectionCount() {
+        return live.connections().size();
+    }
+
+    public int liveOpenConnectionCount() {
+        return live.openConnectionCount();
+    }
+
+    public List<LiveConnection> liveConnections() {
+        return live.connections();
+    }
+
+    /** Every WebSocket upgrade attempt, accepted ({@code httpStatus=101}) or rejected. */
+    public List<LiveHandshake> liveHandshakeAttempts() {
+        return live.handshakeAttempts();
+    }
+
+    // --- Gemini Live server message builders ------------------------------------------------
+
+    public static String liveSetupComplete() {
+        return "{\"setupComplete\":{}}";
+    }
+
+    /** {@code serverContent.modelTurn} carrying a 24 kHz PCM16 inline audio payload. */
+    public static String liveAudioServerContent(byte[] pcm16At24kHz) {
+        Map<String, Object> inlineData = new LinkedHashMap<>();
+        inlineData.put("mimeType", "audio/pcm;rate=24000");
+        inlineData.put("data", Base64.getEncoder().encodeToString(pcm16At24kHz));
+        Map<String, Object> part = new LinkedHashMap<>();
+        part.put("inlineData", inlineData);
+        Map<String, Object> turn = new LinkedHashMap<>();
+        turn.put("parts", List.of(part));
+        Map<String, Object> serverContent = new LinkedHashMap<>();
+        serverContent.put("modelTurn", turn);
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("serverContent", serverContent);
+        return writeJson(message);
+    }
+
+    /** Deterministic 24 kHz PCM16 audio frame of {@code bytes} length (multiple of 2). */
+    public static String liveAudioChunk(int bytes) {
+        if (bytes < 0 || bytes % 2 != 0) {
+            throw new IllegalArgumentException("PCM16 frame length must be a non-negative even number");
+        }
+        byte[] pcm = new byte[bytes];
+        for (int i = 0; i < bytes; i += 2) {
+            int sample = (i / 2) % 2 == 0 ? 1024 : -1024;
+            pcm[i] = (byte) (sample & 0xFF);
+            pcm[i + 1] = (byte) ((sample >> 8) & 0xFF);
+        }
+        return liveAudioServerContent(pcm);
+    }
+
+    public static String liveInputTranscription(String text, boolean finished) {
+        return liveTranscription("inputTranscription", text, finished);
+    }
+
+    public static String liveOutputTranscription(String text, boolean finished) {
+        return liveTranscription("outputTranscription", text, finished);
+    }
+
+    private static String liveTranscription(String field, String text, boolean finished) {
+        Map<String, Object> transcription = new LinkedHashMap<>();
+        transcription.put("text", text);
+        transcription.put("finished", finished);
+        Map<String, Object> serverContent = new LinkedHashMap<>();
+        serverContent.put(field, transcription);
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("serverContent", serverContent);
+        return writeJson(message);
+    }
+
+    public static String liveTurnComplete() {
+        return "{\"serverContent\":{\"turnComplete\":true}}";
+    }
+
+    public static String liveInterrupted() {
+        return "{\"serverContent\":{\"interrupted\":true}}";
+    }
+
+    public static String liveToolCall(String id, String name, Map<String, ?> args) {
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("id", id);
+        call.put("name", name);
+        call.put("args", args);
+        Map<String, Object> toolCall = new LinkedHashMap<>();
+        toolCall.put("functionCalls", List.of(call));
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("toolCall", toolCall);
+        return writeJson(message);
+    }
+
+    public static String liveLookupLoreCall(String id, String query) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("query", query);
+        return liveToolCall(id, "lookup_lore", args);
+    }
+
+    public static String liveToolCallCancellation(String... ids) {
+        Map<String, Object> cancellation = new LinkedHashMap<>();
+        cancellation.put("ids", List.of(ids));
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("toolCallCancellation", cancellation);
+        return writeJson(message);
+    }
+
+    /** Includes both {@code newHandle} (Gemini wire name) and {@code handle} alias for consumers. */
+    public static String liveSessionResumptionUpdate(String handle, boolean resumable) {
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("newHandle", handle);
+        update.put("handle", handle);
+        update.put("resumable", resumable);
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("sessionResumptionUpdate", update);
+        return writeJson(message);
+    }
+
+    /** {@code timeLeft} is a protobuf Duration string such as {@code "5s"} or {@code "1.5s"}. */
+    public static String liveGoAway(String timeLeft) {
+        Map<String, Object> goAway = new LinkedHashMap<>();
+        goAway.put("timeLeft", timeLeft);
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("goAway", goAway);
+        return writeJson(message);
+    }
+
+    public static String liveUsageMetadata(int promptTokens, int responseTokens) {
+        Map<String, Object> usage = new LinkedHashMap<>();
+        usage.put("promptTokenCount", promptTokens);
+        usage.put("responseTokenCount", responseTokens);
+        usage.put("totalTokenCount", promptTokens + responseTokens);
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("usageMetadata", usage);
+        return writeJson(message);
+    }
+
+    private static String writeJson(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to serialize Gemini live stub message", e);
+        }
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -132,8 +404,50 @@ public final class GeminiStubServer implements AutoCloseable {
 
     @Override
     public void close() {
+        live.close();
         server.stop(0);
         executor.shutdownNow();
+    }
+
+    /** Journaled inbound Gemini Live WebSocket frame. */
+    public record LiveFrame(int connectionId, String type, JsonNode json, String rawText, int audioBytes) {
+        public boolean hasAudio() {
+            return audioBytes > 0;
+        }
+
+        @Override
+        public String toString() {
+            return "LiveFrame[connection=" + connectionId + ", type=" + type + ", audioBytes=" + audioBytes + "]";
+        }
+    }
+
+    /** Accepted Gemini Live WebSocket connection with its upgrade request headers (lower-cased names). */
+    public record LiveConnection(int id, String path, Map<String, String> headers) {
+        public String header(String name) {
+            return headers.get(name.toLowerCase(Locale.ROOT));
+        }
+
+        public String apiKey() {
+            return header("x-goog-api-key");
+        }
+    }
+
+    /** Every WebSocket upgrade attempt, accepted ({@code httpStatus=101}) or rejected (e.g. 401/403/503). */
+    public record LiveHandshake(
+        int attempt,
+        String method,
+        String path,
+        Map<String, String> headers,
+        boolean accepted,
+        int httpStatus
+    ) {
+        public String header(String name) {
+            return headers.get(name.toLowerCase(Locale.ROOT));
+        }
+
+        public String apiKey() {
+            return header("x-goog-api-key");
+        }
     }
 
     private record TextResponse(String text, int promptTokens, int candidatesTokens) {
