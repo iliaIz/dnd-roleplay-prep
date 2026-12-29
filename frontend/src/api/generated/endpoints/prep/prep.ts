@@ -529,6 +529,123 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getCreateLiveSceneMutationOptions(options), queryClient);
     }
+    export type createVoiceSceneResponse201 = {
+  data: PrepSession
+  status: 201
+}
+
+export type createVoiceSceneResponse400 = {
+  data: ValidationErrorResponse
+  status: 400
+}
+
+export type createVoiceSceneResponse401 = {
+  data: UnauthorizedResponse
+  status: 401
+}
+
+export type createVoiceSceneResponse403 = {
+  data: ForbiddenResponse
+  status: 403
+}
+
+export type createVoiceSceneResponse404 = {
+  data: NotFoundResponse
+  status: 404
+}
+
+export type createVoiceSceneResponse429 = {
+  data: TooManyRequestsResponse
+  status: 429
+}
+
+export type createVoiceSceneResponse503 = {
+  data: ServiceUnavailableResponse
+  status: 503
+}
+
+export type createVoiceSceneResponseSuccess = (createVoiceSceneResponse201) & {
+  headers: Headers;
+};
+export type createVoiceSceneResponseError = (createVoiceSceneResponse400 | createVoiceSceneResponse401 | createVoiceSceneResponse403 | createVoiceSceneResponse404 | createVoiceSceneResponse429 | createVoiceSceneResponse503) & {
+  headers: Headers;
+};
+
+export type createVoiceSceneResponse = (createVoiceSceneResponseSuccess | createVoiceSceneResponseError)
+
+export const getCreateVoiceSceneUrl = (campaignId: string,
+    characterId: string,) => {
+
+
+
+
+  return `/api/v1/campaigns/${campaignId}/characters/${characterId}/prep-sessions/live-scene/voice`
+}
+
+/**
+ * @summary Создать голосовую сцену (LIVE_SCENE, ACTIVE, promptVersion=live_scene_v1)
+ */
+export const createVoiceScene = async (campaignId: string,
+    characterId: string, options?: Parameters<typeof customFetch>[1]): Promise<createVoiceSceneResponse> => {
+
+  return customFetch<createVoiceSceneResponse>(getCreateVoiceSceneUrl(campaignId,characterId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCreateVoiceSceneMutationKey = () => ['createVoiceScene'] as const;
+
+export const getCreateVoiceSceneMutationOptions = <TError = ValidationErrorResponse | UnauthorizedResponse | ForbiddenResponse | NotFoundResponse | TooManyRequestsResponse | ServiceUnavailableResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createVoiceScene>>, TError,CreateVoiceSceneMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createVoiceScene>>, TError,CreateVoiceSceneMutationVariables, TContext> => {
+
+const mutationKey = getCreateVoiceSceneMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createVoiceScene>>, CreateVoiceSceneMutationVariables> = (props) => {
+          const {campaignId,characterId} = props ?? {};
+
+          return  createVoiceScene(campaignId,characterId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateVoiceSceneMutationResult = NonNullable<Awaited<ReturnType<typeof createVoiceScene>>>
+
+    export type CreateVoiceSceneMutationError = ValidationErrorResponse | UnauthorizedResponse | ForbiddenResponse | NotFoundResponse | TooManyRequestsResponse | ServiceUnavailableResponse
+    export type CreateVoiceSceneMutationVariables = {campaignId: string;characterId: string}
+
+    /** @summary Создать голосовую сцену (LIVE_SCENE, ACTIVE, promptVersion=live_scene_v1) */
+export const useCreateVoiceScene = <TError = ValidationErrorResponse | UnauthorizedResponse | ForbiddenResponse | NotFoundResponse | TooManyRequestsResponse | ServiceUnavailableResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createVoiceScene>>, TError,CreateVoiceSceneMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createVoiceScene>>,
+        TError,
+        CreateVoiceSceneMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateVoiceSceneMutationOptions(options), queryClient);
+    }
     export type listPrepSessionsResponse200 = {
   data: PrepSessionPage
   status: 200
