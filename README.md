@@ -127,6 +127,7 @@ docker compose pull && docker compose up -d && docker image prune -f
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | OAuth2-провайдеры |
 | `GEMINI_API_KEY` | Ключ Gemini для текстовых режимов этапа 3 и голоса этапа 4 (без ключа AI-эндпоинты возвращают `503`) |
 | `GEMINI_TEXT_MODEL` | Необязательная модель Gemini для текстовых операций (по умолчанию `gemini-2.5-flash`) |
+| `GEMINI_LIVE_MODEL` | Необязательная модель Gemini Live для голосовой сцены (по умолчанию `gemini-3.8-live`) |
 | `GHCR_OWNER`, `IMAGE_TAG` | Образы GHCR для `compose.yaml` |
 
 ## Статус этапов

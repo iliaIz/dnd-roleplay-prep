@@ -26,6 +26,10 @@ public abstract class AbstractHttpIntegrationTest extends AbstractIntegrationTes
         http = RestClient.create("http://127.0.0.1:" + port);
     }
 
+    protected int serverPort() {
+        return port;
+    }
+
     protected String fetchCsrfToken() {
         var response = http.get().uri("/api/v1/auth/providers").retrieve().toBodilessEntity();
         return cookieValue(response.getHeaders(), "XSRF-TOKEN");

@@ -75,6 +75,25 @@ class PrepController {
         return prep.createLiveScene(ownerId(), campaignId, characterId, inputs(request));
     }
 
+    @PostMapping("/prep-sessions/live-scene/voice")
+    @Operation(
+        operationId = "createVoiceScene",
+        summary = "Создать голосовую сцену (LIVE_SCENE, ACTIVE, promptVersion=live_scene_v1)",
+        parameters = @Parameter(ref = "#/components/parameters/CsrfToken")
+    )
+    @ApiResponse(responseCode = "201", description = "Created voice LIVE_SCENE prep session")
+    @ApiResponse(responseCode = "400", ref = "#/components/responses/ValidationError")
+    @ApiResponse(responseCode = "403", ref = "#/components/responses/Forbidden")
+    @ApiResponse(responseCode = "429", ref = "#/components/responses/TooManyRequests")
+    @ApiResponse(responseCode = "503", ref = "#/components/responses/ServiceUnavailable")
+    @ResponseStatus(HttpStatus.CREATED)
+    PrepSession createVoiceScene(
+        @PathVariable UUID campaignId,
+        @PathVariable UUID characterId
+    ) {
+        return prep.createVoiceScene(ownerId(), campaignId, characterId);
+    }
+
     @GetMapping("/prep-sessions/{sessionId}")
     @Operation(operationId = "getPrepSession")
     @ApiResponse(responseCode = "200", description = "Prep session")
