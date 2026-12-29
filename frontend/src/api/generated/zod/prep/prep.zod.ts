@@ -266,6 +266,76 @@ export const CreateLiveSceneResponse = zod.object({
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 
+/**
+ * @summary Создать голосовую сцену (LIVE_SCENE, ACTIVE, promptVersion=live_scene_v1)
+ */
+export const CreateVoiceSceneParams = zod.object({
+  "campaignId": zod.uuid(),
+  "characterId": zod.uuid()
+})
+
+export const CreateVoiceSceneHeader = zod.object({
+  "X-XSRF-TOKEN": zod.string().describe('Must equal the XSRF-TOKEN cookie value')
+})
+
+export const createVoiceSceneResponseTranscriptSchemaVersionMin = 1;
+export const createVoiceSceneResponseTranscriptSchemaVersionMax = 1;
+
+export const createVoiceSceneResponseCoachFeedbackSchemaVersionMin = 1;
+export const createVoiceSceneResponseCoachFeedbackSchemaVersionMax = 1;
+
+export const createVoiceSceneResponseSessionAnchorsSchemaVersionMin = 1;
+export const createVoiceSceneResponseSessionAnchorsSchemaVersionMax = 1;
+
+
+
+export const CreateVoiceSceneResponse = zod.object({
+  "id": zod.uuid(),
+  "characterId": zod.uuid(),
+  "mode": zod.enum(['BLITZ', 'LIVE_SCENE', 'CHALLENGES']),
+  "status": zod.enum(['ACTIVE', 'PAUSED', 'COMPLETED', 'ANALYZING', 'FAILED']),
+  "promptVersion": zod.string(),
+  "attachedLoreIds": zod.array(zod.uuid()),
+  "transcript": zod.object({
+  "schemaVersion": zod.int().min(createVoiceSceneResponseTranscriptSchemaVersionMin).max(createVoiceSceneResponseTranscriptSchemaVersionMax),
+  "turns": zod.array(zod.object({
+  "role": zod.enum(['DIRECTOR', 'PLAYER']),
+  "content": zod.string(),
+  "createdAt": zod.iso.datetime({"offset":true})
+}))
+}),
+  "coachFeedback": zod.object({
+  "schemaVersion": zod.int().min(createVoiceSceneResponseCoachFeedbackSchemaVersionMin).max(createVoiceSceneResponseCoachFeedbackSchemaVersionMax),
+  "inCharacterHits": zod.array(zod.object({
+  "quote": zod.string(),
+  "trait": zod.string(),
+  "explanation": zod.string()
+})),
+  "outOfCharacterBreaks": zod.array(zod.object({
+  "quote": zod.string(),
+  "violatedRule": zod.string(),
+  "alternativeLine": zod.string(),
+  "explanation": zod.string()
+})),
+  "suggestedStateUpdates": zod.object({
+  "emotionalTone": zod.string(),
+  "activeHooks": zod.array(zod.string())
+}),
+  "newChallenges": zod.array(zod.object({
+  "title": zod.string(),
+  "triggerCue": zod.string()
+}))
+}).optional(),
+  "sessionAnchors": zod.object({
+  "schemaVersion": zod.int().min(createVoiceSceneResponseSessionAnchorsSchemaVersionMin).max(createVoiceSceneResponseSessionAnchorsSchemaVersionMax),
+  "anchors": zod.array(zod.string())
+}),
+  "startedAt": zod.iso.datetime({"offset":true}),
+  "completedAt": zod.iso.datetime({"offset":true}).nullish(),
+  "createdAt": zod.iso.datetime({"offset":true}),
+  "updatedAt": zod.iso.datetime({"offset":true})
+})
+
 export const ListPrepSessionsParams = zod.object({
   "campaignId": zod.uuid(),
   "characterId": zod.uuid()
