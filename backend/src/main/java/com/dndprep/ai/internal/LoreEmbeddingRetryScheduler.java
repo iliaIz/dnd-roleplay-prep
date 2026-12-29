@@ -1,5 +1,6 @@
 package com.dndprep.ai.internal;
 
+import com.dndprep.campaign.LoreEntryContentChanged;
 import java.time.Duration;
 import java.time.Instant;
 import org.slf4j.Logger;
@@ -60,7 +61,9 @@ class LoreEmbeddingRetryScheduler {
         Instant now = Instant.now();
         try {
             incompletePublications.resubmitIncompletePublications(
-                ResubmissionOptions.defaults().withFilter(publication -> isDue(publication, now))
+                ResubmissionOptions.defaults().withFilter(publication ->
+                    publication.getEvent() instanceof LoreEntryContentChanged
+                        && isDue(publication, now))
             );
         } catch (RuntimeException ex) {
             log.warn("Lore embedding resubmission poll failed: error={}", ex.getClass().getSimpleName());

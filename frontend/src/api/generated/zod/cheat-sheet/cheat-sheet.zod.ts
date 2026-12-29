@@ -145,11 +145,12 @@ export const GetCheatSheetResponse = zod.object({
   "activeChallenges": zod.array(zod.object({
   "id": zod.uuid(),
   "characterId": zod.uuid(),
+  "sourceSessionId": zod.uuid().nullish(),
   "title": zod.string(),
   "triggerCue": zod.string(),
   "status": zod.enum(['ACTIVE', 'COMPLETED', 'SKIPPED']),
   "createdAt": zod.iso.datetime({"offset":true}),
   "updatedAt": zod.iso.datetime({"offset":true})
-})).describe('Always empty in stage 2 (prep module is out of scope)')
+})).describe('ACTIVE roleplay challenges of the character, createdAt DESC, id ASC')
 })
 

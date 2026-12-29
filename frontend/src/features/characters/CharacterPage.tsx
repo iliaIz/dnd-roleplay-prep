@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
-import { ArrowLeft, ClipboardList } from 'lucide-react';
+import { ArrowLeft, ClipboardList, MessageSquareText } from 'lucide-react';
 import { useEffect } from 'react';
 import { useGetCharacter } from '@/api/generated/endpoints';
 import { GetCharacterParams } from '@/api/generated/zod/index.zod';
@@ -57,15 +57,26 @@ export function CharacterPage() {
           {missing ? 'Персонаж не найден' : (character?.name ?? 'Персонаж')}
         </h1>
         {!missing && campaignId && (
-          <Link
-            to="/characters/$characterId/cheat-sheet"
-            params={{ characterId }}
-            search={{ campaignId }}
-            className={linkButtonClass}
-          >
-            <ClipboardList className="size-5" aria-hidden="true" />
-            Шпаргалка
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/characters/$characterId/prep"
+              params={{ characterId }}
+              search={{ campaignId }}
+              className={linkButtonClass}
+            >
+              <MessageSquareText className="size-5" aria-hidden="true" />
+              Подготовка к игре
+            </Link>
+            <Link
+              to="/characters/$characterId/cheat-sheet"
+              params={{ characterId }}
+              search={{ campaignId }}
+              className={linkButtonClass}
+            >
+              <ClipboardList className="size-5" aria-hidden="true" />
+              Шпаргалка
+            </Link>
+          </div>
         )}
       </div>
       {!missing && (

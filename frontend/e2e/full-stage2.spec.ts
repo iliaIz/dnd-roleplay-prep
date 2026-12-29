@@ -174,7 +174,15 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
 
     const challenges = page.getByRole('region', { name: 'Задачки на отыгрыш' });
     await expect(challenges).toContainText('Активных задачек пока нет');
+    await expect(challenges.getByRole('link', { name: 'Перейти к подготовке' })).toHaveAttribute(
+      'href',
+      /\/characters\/[0-9a-f-]+\/prep\?campaignId=[0-9a-f-]+$/,
+    );
 
+    await expect(page.getByRole('link', { name: 'Подготовка к игре' })).toHaveAttribute(
+      'href',
+      /\/characters\/[0-9a-f-]+\/prep\?campaignId=[0-9a-f-]+$/,
+    );
     const editLink = page.getByRole('link', { name: 'Редактировать персонажа' });
     await expect(editLink).toHaveAttribute(
       'href',
@@ -183,7 +191,7 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
     await expect(page.getByRole('link', { name: 'К кампании' })).toBeVisible();
   });
 
-  await test.step('home cheat-sheet card returns to the last opened character while other modes stay "Скоро"', async () => {
+  await test.step('home links blitz and challenges to the last character while only the voice mode stays "Скоро"', async () => {
     await page.getByRole('link', { name: 'Tabletop Prep' }).click();
     await expect(
       page.getByRole('heading', { name: `С возвращением, ${displayName}` }),
@@ -193,12 +201,25 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
       'href',
       /\/characters\/[0-9a-f-]+\/cheat-sheet\?campaignId=[0-9a-f-]+$/,
     );
-    await expect(page.getByText('Скоро')).toHaveCount(3);
-    for (const title of ['Блиц-настройка', 'Этюд / Дилемма', 'Задачки на отыгрыш']) {
-      await expect(
-        page.locator('li').filter({ has: page.getByRole('heading', { name: title }) }),
-      ).toContainText('Скоро');
+    await expect(page.getByText('Скоро')).toHaveCount(1);
+    await expect(
+      page.locator('li').filter({ has: page.getByRole('heading', { name: 'Этюд / Дилемма' }) }),
+    ).toContainText('Скоро');
+    for (const title of ['Блиц-настройка', 'Задачки на отыгрыш']) {
+      const card = page.locator('li').filter({ has: page.getByRole('heading', { name: title }) });
+      await expect(card).not.toContainText('Скоро');
+      await expect(card).toContainText('Открыть подготовку');
+      await expect(card.getByRole('link')).toHaveAttribute(
+        'href',
+        /\/characters\/[0-9a-f-]+\/prep\?campaignId=[0-9a-f-]+$/,
+      );
     }
+    const prepHref = await page
+      .locator('li')
+      .filter({ has: page.getByRole('heading', { name: 'Блиц-настройка' }) })
+      .getByRole('link')
+      .getAttribute('href');
+    expect(prepHref).toBeTruthy();
     await cheatSheetCard.click();
     await expect(page.getByRole('heading', { name: 'Шпаргалка: Мара Ветрова' })).toBeVisible();
 
@@ -209,6 +230,12 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
       'href',
       /\/characters\/[0-9a-f-]+\/cheat-sheet\?campaignId=[0-9a-f-]+$/,
     );
+    await expect(
+      page
+        .locator('li')
+        .filter({ has: page.getByRole('heading', { name: 'Блиц-настройка' }) })
+        .getByRole('link'),
+    ).toHaveAttribute('href', prepHref ?? '');
   });
 
   await test.step('all API mutations carried X-XSRF-TOKEN and no request was rejected', async () => {

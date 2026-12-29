@@ -51,7 +51,6 @@ const sheet: CheatSheet = {
 };
 
 const request = vi.fn<typeof fetch>();
-const upcomingTitles = ['Блиц-настройка', 'Этюд / Дилемма', 'Задачки на отыгрыш'];
 
 function openPage(url: string, handler?: (url: URL, method: string) => Response | undefined) {
   vi.stubGlobal('scrollTo', vi.fn());
@@ -86,7 +85,7 @@ afterEach(() => {
 });
 
 describe('Home page', () => {
-  it('keeps the three upcoming modes as "Скоро" and links the cheat-sheet card to /campaigns without a last character', async () => {
+  it('links blitz and challenges to /campaigns without a last character and keeps only the voice mode as "Скоро"', async () => {
     openPage('/');
 
     expect(await screen.findByRole('heading', { name: 'С возвращением, Игрок' })).toBeVisible();
@@ -94,12 +93,35 @@ describe('Home page', () => {
       'href',
       '/campaigns',
     );
-    expect(screen.getAllByText('Скоро')).toHaveLength(3);
-    for (const title of upcomingTitles) {
-      const item = screen.getByRole('heading', { name: title }).closest('li');
+    expect(screen.getAllByText('Скоро')).toHaveLength(1);
+    const comingSoon = screen
+      .getByRole('heading', { name: 'Этюд / Дилемма' })
+      .closest('li') as HTMLElement;
+    expect(within(comingSoon).getByText('Скоро')).toBeVisible();
+    for (const title of ['Блиц-настройка', 'Задачки на отыгрыш']) {
+      const item = screen.getByRole('heading', { name: title }).closest('li') as HTMLElement;
       expect(item).not.toBeNull();
-      expect(within(item as HTMLElement).getByText('Скоро')).toBeVisible();
+      expect(within(item).queryByText('Скоро')).not.toBeInTheDocument();
+      expect(within(item).getByText('Выбрать персонажа')).toBeVisible();
+      expect(within(item).getByRole('link')).toHaveAttribute('href', '/campaigns');
     }
+  });
+
+  it('links blitz and challenges to the last character prep page', async () => {
+    window.localStorage.setItem(
+      LAST_CHARACTER_STORAGE_KEY,
+      JSON.stringify({ campaignId, characterId }),
+    );
+    openPage('/');
+
+    expect(await screen.findByRole('heading', { name: 'С возвращением, Игрок' })).toBeVisible();
+    const expectedHref = `/characters/${characterId}/prep?campaignId=${campaignId}`;
+    for (const title of ['Блиц-настройка', 'Задачки на отыгрыш']) {
+      const item = screen.getByRole('heading', { name: title }).closest('li') as HTMLElement;
+      expect(within(item).getByText('Открыть подготовку')).toBeVisible();
+      expect(within(item).getByRole('link')).toHaveAttribute('href', expectedHref);
+    }
+    expect(screen.getAllByText('Скоро')).toHaveLength(1);
   });
 
   it('falls back to /campaigns when the stored last character is malformed', async () => {

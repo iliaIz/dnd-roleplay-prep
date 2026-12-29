@@ -22,6 +22,10 @@ app:
       client-id: ""
       client-secret: ""
   ai:
+    text-model: gemini-2.5-flash
     embedding-retry:
+      enabled: false
+      base-delay: PT0S
+    analysis-retry:
       enabled: false
       base-delay: PT0S

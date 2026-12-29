@@ -62,7 +62,7 @@ export function AppShell({ userDisplayName, onLogout, isLoggingOut, children }: 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">{children}</main>
 
       <footer className="border-t border-[var(--border-subtle)] py-4 text-center text-xs text-[var(--ink-muted)]">
-        D&amp;D Roleplay Prep · Этап 1 (Фундамент и контракты)
+        D&amp;D Roleplay Prep · Этап 3 (Текстовые режимы и разбор сцены)
       </footer>
     </div>
   );

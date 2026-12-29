@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
-import { ArrowLeft, ClipboardList, Pencil, Pin } from 'lucide-react';
+import { ArrowLeft, ClipboardList, MessageSquareText, Pencil, Pin } from 'lucide-react';
 import { useEffect } from 'react';
 import { useGetCheatSheet } from '@/api/generated/endpoints';
 import type { Character, CheatSheet } from '@/api/generated/models';
@@ -9,6 +9,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { LORE_ENTRY_TYPE_LABELS } from '@/features/lore/lore-utils';
+import { CHALLENGE_STATUS_LABELS } from '@/features/prep/prep-utils';
 import { rememberLastCharacter } from './character-utils';
 
 const route = getRouteApi('/characters/$characterId/cheat-sheet');
@@ -63,6 +64,15 @@ export function CheatSheetPage() {
         </h1>
         {!missing && sheet && (
           <div className="flex flex-wrap gap-2">
+            <Link
+              to="/characters/$characterId/prep"
+              params={{ characterId }}
+              search={{ campaignId: sheet.campaign.id }}
+              className={linkButtonClass}
+            >
+              <MessageSquareText className="size-4" aria-hidden="true" />
+              Подготовка к игре
+            </Link>
             <Link
               to="/characters/$characterId"
               params={{ characterId }}
@@ -202,22 +212,34 @@ function CheatSheetContent({ sheet }: { sheet: CheatSheet }) {
             Задачки на отыгрыш
           </h2>
           {activeChallenges.length === 0 ? (
-            <div className="space-y-1 py-2 text-center">
+            <div className="space-y-2 py-2 text-center">
               <h3 className="font-semibold">Активных задачек пока нет</h3>
               <p className="text-sm text-[var(--ink-muted)]">
-                Задачки на отыгрыш появятся здесь, когда будут доступны в сервисе.
+                Сгенерируйте задачки или разберите сцену в разделе подготовки персонажа.
               </p>
+              <Link
+                to="/characters/$characterId/prep"
+                params={{ characterId: character.id }}
+                search={{ campaignId: campaign.id }}
+                className="inline-flex text-sm font-semibold text-[var(--accent-brand)] hover:underline"
+              >
+                Перейти к подготовке
+              </Link>
             </div>
           ) : (
             <ul className="space-y-3">
               {activeChallenges.map((challenge) => (
                 <li key={challenge.id}>
                   <article className="space-y-1 rounded-lg border border-[var(--border-subtle)] p-4">
-                    <h3 className="font-semibold wrap-anywhere">{challenge.title}</h3>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="font-semibold wrap-anywhere">{challenge.title}</h3>
+                      <span className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                        {CHALLENGE_STATUS_LABELS[challenge.status]}
+                      </span>
+                    </div>
                     <p className="text-sm text-[var(--ink-muted)] wrap-anywhere">
                       {challenge.triggerCue}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">Статус: {challenge.status}</p>
                   </article>
                 </li>
               ))}
