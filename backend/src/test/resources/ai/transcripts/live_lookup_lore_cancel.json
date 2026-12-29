@@ -1,0 +1,104 @@
+{
+  "name": "lookup_lore_cancel",
+  "description": "Два toolCall lookup_lore и отмена второго через toolCallCancellation; после toolResponse приходит ответ режиссёра.",
+  "steps": [
+    {
+      "trigger": "realtimeInput",
+      "send": [
+        {
+          "toolCall": {
+            "functionCalls": [
+              {
+                "id": "call-lore-1",
+                "name": "lookup_lore",
+                "args": {
+                  "query": "архивная стража"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "toolCall": {
+            "functionCalls": [
+              {
+                "id": "call-lore-2",
+                "name": "lookup_lore",
+                "args": {
+                  "query": "клятва архивной стражи"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "toolCallCancellation": {
+            "ids": [
+              "call-lore-2"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "trigger": "toolResponse",
+      "send": [
+        {
+          "serverContent": {
+            "outputTranscription": {
+              "text": "Архивная стража помнит клятву.",
+              "finished": true
+            }
+          }
+        },
+        {
+          "serverContent": {
+            "modelTurn": {
+              "parts": [
+                {
+                  "inlineData": {
+                    "mimeType": "audio/pcm;rate=24000",
+                    "data": "AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8AAQA/AAEAPwABAD8"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "serverContent": {
+            "turnComplete": true
+          }
+        },
+        {
+          "usageMetadata": {
+            "promptTokenCount": 180,
+            "responseTokenCount": 28,
+            "totalTokenCount": 208
+          }
+        }
+      ]
+    }
+  ],
+  "expectedToolCalls": [
+    {
+      "id": "call-lore-1",
+      "name": "lookup_lore",
+      "query": "архивная стража"
+    },
+    {
+      "id": "call-lore-2",
+      "name": "lookup_lore",
+      "query": "клятва архивной стражи"
+    }
+  ],
+  "expectedCancelledIds": [
+    "call-lore-2"
+  ],
+  "expectedTranscript": [
+    {
+      "role": "DIRECTOR",
+      "text": "Архивная стража помнит клятву."
+    }
+  ]
+}
