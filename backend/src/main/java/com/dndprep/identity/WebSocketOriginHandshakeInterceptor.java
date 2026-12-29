@@ -1,4 +1,4 @@
-package com.dndprep.identity.internal;
+package com.dndprep.identity;
 
 import com.dndprep.shared.config.AppProperties;
 import java.net.URI;
