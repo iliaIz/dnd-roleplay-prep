@@ -39,12 +39,14 @@ class VoiceWebSocketHandler extends AbstractWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
-        // Control events arrive in later Stage 4 slices; #26 only owns connect/close lifecycle.
+        gateway.onClientText(session, message.getPayload());
     }
 
     @Override
     protected void handleBinaryMessage(WebSocketSession session, BinaryMessage message) {
-        // Audio frames are handled in a later Stage 4 slice.
+        byte[] payload = new byte[message.getPayload().remaining()];
+        message.getPayload().get(payload);
+        gateway.onClientBinary(session, payload);
     }
 
     @Override

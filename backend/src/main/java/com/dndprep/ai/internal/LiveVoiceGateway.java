@@ -5,18 +5,33 @@ import com.dndprep.ai.internal.GeminiLiveTransport.LiveListener;
 import com.dndprep.ai.internal.GeminiLiveTransport.LiveUpstream;
 import com.dndprep.prep.PrepSessionCommand;
 import com.dndprep.prep.PrepSessionStatus;
+import com.dndprep.prep.TranscriptTurnInput;
+import com.dndprep.prep.TranscriptTurnRole;
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -30,6 +45,14 @@ class LiveVoiceGateway {
     private static final Logger log = LoggerFactory.getLogger(LiveVoiceGateway.class);
     private static final String DEFAULT_LIVE_MODEL = "gemini-3.8-live";
     private static final int CLOSE_INTERNAL_ERROR = 1011;
+    private static final int CLOSE_POLICY_VIOLATION = 1003;
+    private static final int MAX_BINARY_FRAME_BYTES = 4096;
+    private static final int DOWNSTREAM_FRAME_BYTES = 960;
+    private static final int MAX_TRANSCRIPT_TURNS = 200;
+    private static final int MAX_TURN_CHARS = 4000;
+    private static final String UPSTREAM_AUDIO_MIME = "audio/pcm;rate=16000";
+    private static final String BARGE_IN_JSON = "{\"type\":\"barge_in\"}";
+    private static final long SEND_WAIT_SECONDS = 10L;
 
     private final GeminiLiveTransport transport;
     private final TextGenerationGateway textGateway;
@@ -102,6 +125,9 @@ class LiveVoiceGateway {
                 new UpstreamListener(connection)
             );
             connection.attachUpstream(upstream);
+            if (!connection.finalized.get()) {
+                startPumps(connection);
+            }
             log.info("Voice session connecting sessionId={} ownerId={}", sessionId, ownerId);
         } catch (RuntimeException ex) {
             log.warn("Voice upstream start failed sessionId={} error={}", sessionId, ex.getClass().getSimpleName());
@@ -109,16 +135,166 @@ class LiveVoiceGateway {
         }
     }
 
-    void onClientClosed(WebSocketSession session) {
-        UUID sessionId = uuid(session.getAttributes().get(VoiceHandshakeInterceptor.ATTR_SESSION_ID));
-        if (sessionId == null) {
+    void onClientText(WebSocketSession session, String payload) {
+        VoiceConnection connection = connectionFor(session);
+        if (connection == null || connection.finalized.get()) {
             return;
         }
-        VoiceConnection connection = connections.get(sessionId);
-        if (connection == null || connection.clientSession != session) {
+        JsonNode message;
+        try {
+            message = jsonMapper.readTree(payload);
+        } catch (RuntimeException ex) {
+            log.warn("Ignoring malformed voice control JSON sessionId={}", connection.sessionId);
+            return;
+        }
+        if (message == null || !message.isObject()) {
+            log.warn("Ignoring non-object voice control event sessionId={}", connection.sessionId);
+            return;
+        }
+        JsonNode typeNode = message.get("type");
+        if (typeNode == null || !typeNode.isString() || typeNode.asString().isBlank()) {
+            log.warn("Ignoring voice control event without type sessionId={}", connection.sessionId);
+            return;
+        }
+        String type = typeNode.asString();
+        log.warn("Ignoring unknown voice control event sessionId={} type={}", connection.sessionId, type);
+    }
+
+    void onClientBinary(WebSocketSession session, byte[] payload) {
+        VoiceConnection connection = connectionFor(session);
+        if (connection == null || connection.finalized.get()) {
+            return;
+        }
+        byte[] frame = payload == null ? new byte[0] : payload;
+        if ((frame.length & 1) != 0 || frame.length > MAX_BINARY_FRAME_BYTES) {
+            log.warn("Invalid voice binary frame sessionId={} bytes={}", connection.sessionId, frame.length);
+            protocolViolation(connection);
+            return;
+        }
+        connection.upstreamQueue.offerAudio(frame, 0L);
+    }
+
+    void onClientClosed(WebSocketSession session) {
+        VoiceConnection connection = connectionFor(session);
+        if (connection == null) {
             return;
         }
         finalizeCancelled(connection);
+    }
+
+    private @Nullable VoiceConnection connectionFor(WebSocketSession session) {
+        UUID sessionId = uuid(session.getAttributes().get(VoiceHandshakeInterceptor.ATTR_SESSION_ID));
+        if (sessionId == null) {
+            return null;
+        }
+        VoiceConnection connection = connections.get(sessionId);
+        if (connection == null || connection.clientSession != session) {
+            return null;
+        }
+        return connection;
+    }
+
+    private void startPumps(VoiceConnection connection) {
+        connection.upstreamPump = Thread.ofPlatform()
+            .daemon(true)
+            .name("voice-upstream-" + connection.sessionId)
+            .start(() -> runUpstreamPump(connection));
+        connection.downstreamPump = Thread.ofPlatform()
+            .daemon(true)
+            .name("voice-downstream-" + connection.sessionId)
+            .start(() -> runDownstreamPump(connection));
+    }
+
+    private void runUpstreamPump(VoiceConnection connection) {
+        while (!connection.finalized.get()) {
+            VoiceAudioQueue.Entry entry;
+            try {
+                entry = connection.upstreamQueue.poll();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (entry == null || connection.finalized.get()) {
+                return;
+            }
+            LiveUpstream upstream = connection.upstream;
+            if (upstream == null) {
+                return;
+            }
+            String payload;
+            if (entry.isAudio()) {
+                try {
+                    payload = realtimeInputJson(entry.audio());
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to encode voice audio frame sessionId={}", connection.sessionId);
+                    continue;
+                }
+            } else {
+                payload = entry.control();
+            }
+            try {
+                upstream.sendText(payload).get(SEND_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (ExecutionException | TimeoutException | RuntimeException ex) {
+                if (!connection.finalized.get()) {
+                    log.warn(
+                        "Voice upstream send failed sessionId={} error={}",
+                        connection.sessionId,
+                        ex.getClass().getSimpleName()
+                    );
+                    handleUpstreamFailure(connection);
+                }
+                return;
+            }
+            if (entry.isAudio()) {
+                connection.bytesSentUpstream.addAndGet(entry.audio().length);
+            }
+        }
+    }
+
+    private void runDownstreamPump(VoiceConnection connection) {
+        while (!connection.finalized.get()) {
+            VoiceAudioQueue.Entry entry;
+            try {
+                entry = connection.outgoingQueue.poll();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (entry == null || connection.finalized.get()) {
+                return;
+            }
+            if (entry.isAudio()) {
+                boolean sendFailed = false;
+                synchronized (connection.sendLock) {
+                    if (entry.generation() != connection.outGeneration.get()) {
+                        continue;
+                    }
+                    WebSocketSession session = connection.clientSession;
+                    if (!session.isOpen()) {
+                        return;
+                    }
+                    try {
+                        session.sendMessage(new BinaryMessage(entry.audio()));
+                    } catch (Exception ex) {
+                        log.warn(
+                            "Failed to send voice audio frame sessionId={} error={}",
+                            connection.sessionId,
+                            ex.getClass().getSimpleName()
+                        );
+                        sendFailed = true;
+                    }
+                }
+                if (sendFailed) {
+                    finalizeCancelled(connection);
+                    return;
+                }
+            } else {
+                sendControl(connection, entry.control());
+            }
+        }
     }
 
     private void finalizeCancelled(VoiceConnection connection) {
@@ -131,6 +307,25 @@ class LiveVoiceGateway {
         } catch (RuntimeException ex) {
             log.error(
                 "Failed to finalize cancelled voice session sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+        } finally {
+            cleanup(connection);
+        }
+    }
+
+    private void protocolViolation(VoiceConnection connection) {
+        if (!connection.finalized.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            stopUpstream(connection, true);
+            closeClient(connection, CLOSE_POLICY_VIOLATION, "invalid binary frame");
+            persist(connection, "CANCELLED");
+        } catch (RuntimeException ex) {
+            log.error(
+                "Failed to handle voice protocol violation sessionId={} error={}",
                 connection.sessionId,
                 ex.getClass().getSimpleName()
             );
@@ -165,13 +360,15 @@ class LiveVoiceGateway {
         int outputTokens = connection.responseTokens.get();
         int resumptions = connection.resumptions;
         PrepSessionStatus targetStatus = connection.targetStatusOnClose();
+        List<TranscriptTurnInput> turns = connection.transcriptSnapshot();
+        BigDecimal audioSeconds = audioSeconds(connection.bytesSentUpstream.get());
         transactions.executeWithoutResult(status -> {
             prep.saveVoiceSceneTranscript(
                 connection.ownerId,
                 connection.campaignId,
                 connection.characterId,
                 connection.sessionId,
-                List.of(),
+                turns,
                 targetStatus
             );
             ledger.recordLiveScene(
@@ -181,7 +378,7 @@ class LiveVoiceGateway {
                 PromptRegistry.LIVE_SCENE_V1,
                 inputTokens,
                 outputTokens,
-                BigDecimal.ZERO,
+                audioSeconds,
                 latencyMs,
                 ledgerStatus,
                 connection.characterId,
@@ -190,16 +387,26 @@ class LiveVoiceGateway {
             );
         });
         log.info(
-            "Voice session closed sessionId={} status={} latencyMs={} inputTokens={} outputTokens={}",
+            "Voice session closed sessionId={} status={} latencyMs={} inputTokens={} outputTokens={} audioSeconds={}",
             connection.sessionId,
             ledgerStatus,
             latencyMs,
             inputTokens,
-            outputTokens
+            outputTokens,
+            audioSeconds
         );
     }
 
+    private static BigDecimal audioSeconds(long bytesSentUpstream) {
+        long bytes = Math.max(0L, bytesSentUpstream);
+        return BigDecimal.valueOf(bytes)
+            .divide(BigDecimal.valueOf(32000L), 2, RoundingMode.HALF_UP);
+    }
+
     private void handleUpstreamText(VoiceConnection connection, String text) {
+        if (connection.finalized.get()) {
+            return;
+        }
         JsonNode message;
         try {
             message = jsonMapper.readTree(text);
@@ -224,6 +431,170 @@ class LiveVoiceGateway {
                 connection.latencyMillis()
             );
         }
+        JsonNode serverContent = message.get("serverContent");
+        if (serverContent != null && serverContent.isObject()) {
+            handleServerContent(connection, serverContent);
+        }
+    }
+
+    private void handleServerContent(VoiceConnection connection, JsonNode serverContent) {
+        if (flag(serverContent, "interrupted")) {
+            handleInterrupted(connection);
+        }
+        JsonNode modelTurn = serverContent.get("modelTurn");
+        if (modelTurn != null && modelTurn.isObject()) {
+            handleModelTurn(connection, modelTurn);
+        }
+        JsonNode inputTranscription = serverContent.get("inputTranscription");
+        if (inputTranscription != null && inputTranscription.isObject()) {
+            handleTranscriptionNode(connection, TranscriptTurnRole.PLAYER, inputTranscription);
+        }
+        JsonNode outputTranscription = serverContent.get("outputTranscription");
+        if (outputTranscription != null && outputTranscription.isObject()) {
+            handleTranscriptionNode(connection, TranscriptTurnRole.DIRECTOR, outputTranscription);
+        }
+        if (flag(serverContent, "turnComplete")) {
+            connection.finalizeCurrentTurn();
+        }
+    }
+
+    private void handleModelTurn(VoiceConnection connection, JsonNode modelTurn) {
+        JsonNode parts = modelTurn.get("parts");
+        if (parts == null || !parts.isArray()) {
+            return;
+        }
+        for (JsonNode part : parts) {
+            if (part == null || !part.isObject()) {
+                continue;
+            }
+            JsonNode inlineData = part.get("inlineData");
+            if (inlineData == null || !inlineData.isObject()) {
+                continue;
+            }
+            JsonNode dataNode = inlineData.get("data");
+            if (dataNode == null || !dataNode.isString()) {
+                continue;
+            }
+            String encoded = dataNode.asString();
+            if (encoded.isEmpty()) {
+                continue;
+            }
+            byte[] pcm;
+            try {
+                pcm = Base64.getDecoder().decode(encoded);
+            } catch (IllegalArgumentException ex) {
+                log.warn("Ignoring malformed Gemini audio chunk sessionId={}", connection.sessionId);
+                continue;
+            }
+            enqueueDownstreamAudio(connection, pcm);
+        }
+    }
+
+    private void enqueueDownstreamAudio(VoiceConnection connection, byte[] pcm) {
+        if (pcm.length == 0 || connection.finalized.get()) {
+            return;
+        }
+        connection.downstreamCarry.write(pcm, 0, pcm.length);
+        byte[] all = connection.downstreamCarry.toByteArray();
+        int frames = all.length / DOWNSTREAM_FRAME_BYTES;
+        if (frames == 0) {
+            return;
+        }
+        long generation = connection.outGeneration.get();
+        for (int i = 0; i < frames; i++) {
+            int from = i * DOWNSTREAM_FRAME_BYTES;
+            byte[] frame = Arrays.copyOfRange(all, from, from + DOWNSTREAM_FRAME_BYTES);
+            connection.outgoingQueue.offerAudio(frame, generation);
+        }
+        int consumed = frames * DOWNSTREAM_FRAME_BYTES;
+        connection.downstreamCarry.reset();
+        int remaining = all.length - consumed;
+        if (remaining > 0) {
+            connection.downstreamCarry.write(all, consumed, remaining);
+        }
+    }
+
+    private void handleTranscriptionNode(
+        VoiceConnection connection,
+        TranscriptTurnRole role,
+        JsonNode transcription
+    ) {
+        JsonNode textNode = transcription.get("text");
+        String text = textNode != null && textNode.isString() ? textNode.asString() : null;
+        boolean finished = flag(transcription, "finished");
+        handleTranscription(connection, role, text, finished);
+    }
+
+    private void handleTranscription(
+        VoiceConnection connection,
+        TranscriptTurnRole role,
+        @Nullable String text,
+        boolean finished
+    ) {
+        if (connection.finalized.get()) {
+            return;
+        }
+        synchronized (connection.transcriptLock) {
+            if (connection.currentRole != null && connection.currentRole != role) {
+                connection.finalizeCurrentTurnLocked();
+            }
+            if (connection.currentRole == null) {
+                connection.currentRole = role;
+            }
+            if (text != null) {
+                connection.currentText.append(text);
+            }
+            if (finished) {
+                connection.finalizeCurrentTurnLocked();
+            }
+        }
+        if (text != null && !text.isBlank()) {
+            emitTranscriptDelta(connection, role, text, finished);
+        }
+    }
+
+    private void emitTranscriptDelta(
+        VoiceConnection connection,
+        TranscriptTurnRole role,
+        String text,
+        boolean finished
+    ) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", "transcript_delta");
+        payload.put("role", role.name());
+        payload.put("text", text);
+        payload.put("final", finished);
+        try {
+            sendControl(connection, jsonMapper.writeValueAsString(payload));
+        } catch (RuntimeException ex) {
+            log.warn("Failed to serialize transcript_delta sessionId={}", connection.sessionId);
+        }
+    }
+
+    private void handleInterrupted(VoiceConnection connection) {
+        connection.finalizeCurrentTurn();
+        synchronized (connection.sendLock) {
+            connection.outGeneration.incrementAndGet();
+            connection.outgoingQueue.clearAudio();
+            connection.downstreamCarry.reset();
+            sendTextLocked(connection, BARGE_IN_JSON);
+        }
+    }
+
+    private String realtimeInputJson(byte[] frame) {
+        Map<String, Object> audio = new LinkedHashMap<>();
+        audio.put("mimeType", UPSTREAM_AUDIO_MIME);
+        audio.put("data", Base64.getEncoder().encodeToString(frame));
+        Map<String, Object> realtimeInput = new LinkedHashMap<>();
+        realtimeInput.put("audio", audio);
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("realtimeInput", realtimeInput);
+        return jsonMapper.writeValueAsString(root);
+    }
+
+    private static boolean flag(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value != null && value.isBoolean() && value.asBoolean();
     }
 
     private void stopUpstream(VoiceConnection connection, boolean abort) {
@@ -248,34 +619,51 @@ class LiveVoiceGateway {
 
     private void cleanup(VoiceConnection connection) {
         connections.remove(connection.sessionId, connection);
+        connection.upstreamQueue.close();
+        connection.outgoingQueue.close();
+        Thread upstreamPump = connection.upstreamPump;
+        if (upstreamPump != null) {
+            upstreamPump.interrupt();
+        }
+        Thread downstreamPump = connection.downstreamPump;
+        if (downstreamPump != null) {
+            downstreamPump.interrupt();
+        }
         registry.release(connection.sessionId, connection.ownerId);
     }
 
     private void sendStatus(VoiceConnection connection, String state) {
-        WebSocketSession session = connection.clientSession;
-        if (!session.isOpen()) {
-            return;
-        }
-        String payload;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", "session_status");
+        payload.put("state", state);
         try {
-            payload = jsonMapper.writeValueAsString(Map.of("type", "session_status", "state", state));
+            sendControl(connection, jsonMapper.writeValueAsString(payload));
         } catch (RuntimeException ex) {
             log.warn("Failed to serialize session_status sessionId={}", connection.sessionId);
-            return;
         }
-        synchronized (session) {
-            try {
-                if (session.isOpen()) {
-                    session.sendMessage(new TextMessage(payload));
-                }
-            } catch (Exception ex) {
-                log.warn(
-                    "Failed to send session_status sessionId={} state={} error={}",
-                    connection.sessionId,
-                    state,
-                    ex.getClass().getSimpleName()
-                );
-            }
+    }
+
+    private void sendControl(VoiceConnection connection, String payload) {
+        synchronized (connection.sendLock) {
+            sendTextLocked(connection, payload);
+        }
+    }
+
+    private boolean sendTextLocked(VoiceConnection connection, String payload) {
+        WebSocketSession session = connection.clientSession;
+        if (!session.isOpen()) {
+            return false;
+        }
+        try {
+            session.sendMessage(new TextMessage(payload));
+            return true;
+        } catch (Exception ex) {
+            log.warn(
+                "Failed to send voice control event sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+            return false;
         }
     }
 
@@ -340,14 +728,26 @@ class LiveVoiceGateway {
         private final UUID campaignId;
         private final UUID characterId;
         private final long connectStartedNanos;
+        private final Object sendLock = new Object();
+        private final Object transcriptLock = new Object();
         private final AtomicInteger promptTokens = new AtomicInteger();
         private final AtomicInteger responseTokens = new AtomicInteger();
-        private final java.util.concurrent.atomic.AtomicBoolean finalized =
-            new java.util.concurrent.atomic.AtomicBoolean();
+        private final AtomicLong bytesSentUpstream = new AtomicLong();
+        private final AtomicLong outGeneration = new AtomicLong();
+        private final AtomicBoolean finalized = new AtomicBoolean();
+        private final VoiceAudioQueue upstreamQueue = new VoiceAudioQueue();
+        private final VoiceAudioQueue outgoingQueue = new VoiceAudioQueue();
+        private final ByteArrayOutputStream downstreamCarry = new ByteArrayOutputStream();
+        private final List<TranscriptTurnInput> turns = new ArrayList<>();
+        private TranscriptTurnRole currentRole;
+        private final StringBuilder currentText = new StringBuilder();
+        private boolean turnLimitWarned;
         private volatile LiveUpstream upstream;
         private volatile long setupCompleteNanos = -1L;
         private volatile VoiceMode mode = VoiceMode.ACTOR;
         private volatile int resumptions;
+        private volatile Thread upstreamPump;
+        private volatile Thread downstreamPump;
 
         private VoiceConnection(
             WebSocketSession clientSession,
@@ -379,6 +779,54 @@ class LiveVoiceGateway {
         private void markSetupComplete() {
             if (setupCompleteNanos < 0) {
                 setupCompleteNanos = Math.max(0L, System.nanoTime() - connectStartedNanos);
+            }
+        }
+
+        private void finalizeCurrentTurn() {
+            synchronized (transcriptLock) {
+                finalizeCurrentTurnLocked();
+            }
+        }
+
+        private void finalizeCurrentTurnLocked() {
+            TranscriptTurnRole role = currentRole;
+            if (role == null) {
+                return;
+            }
+            String raw = currentText.toString();
+            currentRole = null;
+            currentText.setLength(0);
+            String content = raw.strip();
+            if (content.isEmpty()) {
+                return;
+            }
+            if (content.length() > MAX_TURN_CHARS) {
+                content = content.substring(0, MAX_TURN_CHARS);
+                warnTurnLimits();
+            }
+            if (turns.size() >= MAX_TRANSCRIPT_TURNS) {
+                warnTurnLimits();
+                return;
+            }
+            turns.add(new TranscriptTurnInput(role, content));
+        }
+
+        private void warnTurnLimits() {
+            if (!turnLimitWarned) {
+                turnLimitWarned = true;
+                log.warn(
+                    "Voice transcript hit size limits sessionId={} maxTurns={} maxTurnChars={}",
+                    sessionId,
+                    MAX_TRANSCRIPT_TURNS,
+                    MAX_TURN_CHARS
+                );
+            }
+        }
+
+        private List<TranscriptTurnInput> transcriptSnapshot() {
+            synchronized (transcriptLock) {
+                finalizeCurrentTurnLocked();
+                return List.copyOf(turns);
             }
         }
 
