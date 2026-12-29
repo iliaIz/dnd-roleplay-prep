@@ -1,9 +1,11 @@
 package com.dndprep;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -14,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Raw JDK WebSocket client for voice lifecycle tests against the real HTTP server port. */
+/** Raw JDK WebSocket client for voice lifecycle and audio tests against the real HTTP server port. */
 public final class VoiceWsTestClient implements AutoCloseable {
 
     public static final String ALLOWED_ORIGIN = "http://localhost:5173";
@@ -87,7 +89,13 @@ public final class VoiceWsTestClient implements AutoCloseable {
     }
 
     public JsonNode nextMessage(Duration timeout) {
-        return JSON.readTree(pollMessage(System.nanoTime() + timeout.toNanos()));
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (true) {
+            Inbound event = awaitEvent(deadline);
+            if (!event.isBinary()) {
+                return JSON.readTree(event.text());
+            }
+        }
     }
 
     public String nextStatus() {
@@ -97,12 +105,39 @@ public final class VoiceWsTestClient implements AutoCloseable {
     public String nextStatus(Duration timeout) {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
-            JsonNode node = JSON.readTree(pollMessage(deadline));
+            Inbound event = awaitEvent(deadline);
+            if (event.isBinary()) {
+                continue;
+            }
+            JsonNode node = JSON.readTree(event.text());
             JsonNode type = node.get("type");
             if (type != null && "session_status".equals(type.asString())) {
                 JsonNode state = node.get("state");
                 return state == null ? "" : state.asString();
             }
+        }
+    }
+
+    public Inbound nextEvent() {
+        return nextEvent(DEFAULT_TIMEOUT);
+    }
+
+    public Inbound nextEvent(Duration timeout) {
+        return awaitEvent(System.nanoTime() + timeout.toNanos());
+    }
+
+    /** Returns the next inbound event or {@code null} if none arrives before the timeout. */
+    public Inbound pollEvent(Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
+            return null;
+        }
+        try {
+            return listener.inbound.poll(remaining, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while waiting for WebSocket message", ex);
         }
     }
 
@@ -122,6 +157,10 @@ public final class VoiceWsTestClient implements AutoCloseable {
         socket.sendText(text, true).join();
     }
 
+    public void sendBinary(byte[] payload) {
+        socket.sendBinary(ByteBuffer.wrap(payload), true).join();
+    }
+
     public void sendClose() {
         socket.sendClose(WebSocket.NORMAL_CLOSURE, "client closed").join();
     }
@@ -139,28 +178,36 @@ public final class VoiceWsTestClient implements AutoCloseable {
         }
     }
 
-    private String pollMessage(long deadlineNanos) {
+    private Inbound awaitEvent(long deadlineNanos) {
         long remaining = deadlineNanos - System.nanoTime();
         if (remaining <= 0) {
             throw new AssertionError("Timed out waiting for WebSocket message");
         }
         try {
-            String raw = listener.messages.poll(remaining, TimeUnit.NANOSECONDS);
-            if (raw == null) {
+            Inbound event = listener.inbound.poll(remaining, TimeUnit.NANOSECONDS);
+            if (event == null) {
                 throw new AssertionError("Timed out waiting for WebSocket message");
             }
-            return raw;
+            return event;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new AssertionError("Interrupted while waiting for WebSocket message", ex);
         }
     }
 
+    /** One inbound text JSON frame or binary audio frame. */
+    public record Inbound(String text, byte[] binary) {
+        public boolean isBinary() {
+            return binary != null;
+        }
+    }
+
     private static final class Listener implements WebSocket.Listener {
 
-        private final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+        private final BlockingQueue<Inbound> inbound = new LinkedBlockingQueue<>();
         private final CompletableFuture<Integer> closed = new CompletableFuture<>();
         private final StringBuilder buffer = new StringBuilder();
+        private final ByteArrayOutputStream binaryBuffer = new ByteArrayOutputStream();
         private volatile String closeReason = "";
 
         @Override
@@ -174,7 +221,20 @@ public final class VoiceWsTestClient implements AutoCloseable {
             if (last) {
                 String text = buffer.toString();
                 buffer.setLength(0);
-                messages.add(text);
+                inbound.add(new Inbound(text, null));
+            }
+            webSocket.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
+            byte[] chunk = new byte[data.remaining()];
+            data.get(chunk);
+            binaryBuffer.write(chunk, 0, chunk.length);
+            if (last) {
+                inbound.add(new Inbound(null, binaryBuffer.toByteArray()));
+                binaryBuffer.reset();
             }
             webSocket.request(1);
             return null;
