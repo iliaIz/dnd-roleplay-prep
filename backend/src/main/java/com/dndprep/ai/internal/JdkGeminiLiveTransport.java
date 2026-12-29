@@ -18,7 +18,6 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class JdkGeminiLiveTransport implements GeminiLiveTransport {
 
-    private static final String DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
     private static final String DEFAULT_API_VERSION = "v1beta";
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final JsonMapper JSON = JsonMapper.shared();
@@ -50,7 +49,7 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
     static URI endpointUri(@Nullable String baseUrl, @Nullable String apiVersion) {
         String base;
         if (baseUrl == null || baseUrl.isBlank()) {
-            base = DEFAULT_BASE_URL;
+            base = "wss://generativelanguage.googleapis.com";
         } else {
             String trimmed = baseUrl.strip();
             while (trimmed.endsWith("/")) {
