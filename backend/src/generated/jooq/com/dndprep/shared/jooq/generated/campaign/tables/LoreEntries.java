@@ -135,6 +135,11 @@ public class LoreEntries extends TableImpl<LoreEntriesRecord> {
      */
     public final TableField<LoreEntriesRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>campaign.lore_entries.version</code>.
+     */
+    public final TableField<LoreEntriesRecord, Integer> VERSION = createField(DSL.name("version"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("1"), SQLDataType.INTEGER)), this, "");
+
     private LoreEntries(Name alias, Table<LoreEntriesRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -235,7 +240,8 @@ public class LoreEntries extends TableImpl<LoreEntriesRecord> {
             Internal.createCheck(this, DSL.name("lore_entries_embedding_model_chk"), "(((embedding IS NULL) OR ((embedding_model IS NOT NULL) AND (char_length(TRIM(BOTH FROM embedding_model)) > 0))))", true),
             Internal.createCheck(this, DSL.name("lore_entries_entry_type_check"), "(((entry_type)::text = ANY ((ARRAY['NPC'::character varying, 'LOCATION'::character varying, 'FACTION'::character varying, 'EVENT'::character varying, 'SECRET'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("lore_entries_metadata_contract_chk"), "(((jsonb_typeof(metadata) = 'object'::text) AND (jsonb_typeof((metadata -> 'schema_version'::text)) = 'number'::text)))", true),
-            Internal.createCheck(this, DSL.name("lore_entries_title_check"), "((char_length(TRIM(BOTH FROM title)) > 0))", true)
+            Internal.createCheck(this, DSL.name("lore_entries_title_check"), "((char_length(TRIM(BOTH FROM title)) > 0))", true),
+            Internal.createCheck(this, DSL.name("lore_entries_version_chk"), "((version >= 1))", true)
         );
     }
 

@@ -4,6 +4,7 @@ export interface ProblemDetailError {
   detail?: string;
   traceId?: string;
   errors?: Record<string, string>;
+  currentVersion?: number;
 }
 
 export class ApiError extends Error {

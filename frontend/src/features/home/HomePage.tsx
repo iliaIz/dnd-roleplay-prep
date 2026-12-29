@@ -1,19 +1,15 @@
-import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { BookOpen, Compass, MessageSquareText, Target } from 'lucide-react';
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
+import { BookOpen, ChevronRight, Compass, MapIcon, MessageSquareText, Target } from 'lucide-react';
 import { useState } from 'react';
 import { getGetCurrentUserQueryKey, useLogout } from '@/api/generated/endpoints';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card } from '@/components/ui/card';
+import { readLastCharacter } from '@/features/characters/character-utils';
 import { queryClient } from '@/lib/query-client';
 
 const homeRoute = getRouteApi('/');
 
 const upcomingModes = [
-  {
-    icon: BookOpen,
-    title: 'Шпаргалка перед игрой',
-    description: 'Якоря персонажа, голос и актуальные крючки на одном экране.',
-  },
   {
     icon: MessageSquareText,
     title: 'Блиц-настройка',
@@ -31,10 +27,28 @@ const upcomingModes = [
   },
 ];
 
+function cheatSheetCard(hasLastCharacter: boolean) {
+  return (
+    <Card className="flex h-full items-center gap-4 hover:border-[var(--accent-brand)]">
+      <BookOpen className="size-6 shrink-0 text-[var(--accent-brand)]" aria-hidden="true" />
+      <div className="flex-1">
+        <h2 className="font-semibold">Шпаргалка перед игрой</h2>
+        <p className="text-sm text-[var(--ink-muted)]">
+          {hasLastCharacter
+            ? 'Вернуться к последнему открытому персонажу.'
+            : 'Якоря персонажа, голос и актуальные крючки на одном экране.'}
+        </p>
+      </div>
+      <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
+    </Card>
+  );
+}
+
 export function HomePage() {
   const { user } = homeRoute.useRouteContext();
   const navigate = useNavigate();
   const [logoutError, setLogoutError] = useState(false);
+  const [lastCharacter] = useState(readLastCharacter);
 
   const logout = useLogout({
     mutation: {
@@ -65,8 +79,8 @@ export function HomePage() {
           С возвращением, {user.displayName}
         </h1>
         <p className="max-w-2xl text-sm text-[var(--ink-muted)]">
-          Фундамент сервиса готов: сессия активна, а контракт API синхронизирован с фронтендом.
-          Режимы подготовки появятся на следующих этапах.
+          Кампании, лор и персонажи уже доступны, а новые режимы подготовки появятся на следующих
+          этапах.
         </p>
       </section>
 
@@ -75,6 +89,33 @@ export function HomePage() {
           Не удалось выйти из сессии. Попробуйте ещё раз.
         </p>
       )}
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <Link to="/campaigns" className="block rounded-xl">
+          <Card className="flex h-full items-center gap-4 hover:border-[var(--accent-brand)]">
+            <MapIcon className="size-6 shrink-0 text-[var(--accent-brand)]" aria-hidden="true" />
+            <div className="flex-1">
+              <h2 className="font-semibold">Кампании</h2>
+              <p className="text-sm text-[var(--ink-muted)]">Тон, законы мира, табу и атмосфера.</p>
+            </div>
+            <ChevronRight className="size-5 shrink-0" aria-hidden="true" />
+          </Card>
+        </Link>
+        {lastCharacter ? (
+          <Link
+            to="/characters/$characterId/cheat-sheet"
+            params={{ characterId: lastCharacter.characterId }}
+            search={{ campaignId: lastCharacter.campaignId }}
+            className="block rounded-xl"
+          >
+            {cheatSheetCard(true)}
+          </Link>
+        ) : (
+          <Link to="/campaigns" className="block rounded-xl">
+            {cheatSheetCard(false)}
+          </Link>
+        )}
+      </div>
 
       <section aria-labelledby="upcoming-modes-heading" className="mt-8 space-y-4">
         <h2 id="upcoming-modes-heading" className="text-base font-semibold">

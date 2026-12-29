@@ -99,9 +99,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start dev stack in Docker (postgres + backend + frontend)
-        run: docker compose -f compose.dev.yaml up -d --build --wait
-
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -111,8 +108,14 @@ jobs:
       - name: Install frontend dependencies and Playwright Chromium
         working-directory: frontend
         run: |
+          # Install on the host before the stack starts: the dev stack bind-mounts ./frontend
+          # and mounts a named volume over ./frontend/node_modules, so host dependencies must
+          # already exist and must not be modified while Vite is running.
           npm ci
           npx playwright install --with-deps chromium
+
+      - name: Start dev stack in Docker (postgres + backend + frontend)
+        run: docker compose -f compose.dev.yaml up -d --build --wait
 
       - name: Run Playwright smoke tests against the dev stack
         working-directory: frontend
@@ -130,6 +133,10 @@ jobs:
             frontend/playwright-report
           if-no-files-found: ignore
 
+      - name: Dump dev stack logs on failure
+        if: failure()
+        run: docker compose -f compose.dev.yaml logs --no-color --tail=300 frontend backend
+
       - name: Stop dev stack
         if: always()
         run: docker compose -f compose.dev.yaml down -v
@@ -140,6 +147,11 @@ jobs:
     needs: [backend-verify, frontend-verify, frontend-e2e]
     steps:
       - uses: actions/checkout@v4
+
+      - name: Normalize image names to lowercase
+        run: |
+          echo "BACKEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dnd-roleplay-backend" >> "$GITHUB_ENV"
+          echo "FRONTEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dnd-roleplay-frontend" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v3
 

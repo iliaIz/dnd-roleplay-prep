@@ -21,6 +21,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    warmup: {
+      clientFiles: ['./index.html', './src/main.tsx', './src/router.tsx'],
+    },
     proxy: {
       '/api': {
         target: proxyTarget,

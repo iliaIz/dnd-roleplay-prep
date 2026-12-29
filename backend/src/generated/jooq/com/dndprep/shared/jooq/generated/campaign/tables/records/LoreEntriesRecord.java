@@ -218,6 +218,20 @@ public class LoreEntriesRecord extends UpdatableRecordImpl<LoreEntriesRecord> {
         return (OffsetDateTime) get(13);
     }
 
+    /**
+     * Setter for <code>campaign.lore_entries.version</code>.
+     */
+    public void setVersion(Integer value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for <code>campaign.lore_entries.version</code>.
+     */
+    public Integer getVersion() {
+        return (Integer) get(14);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -241,7 +255,7 @@ public class LoreEntriesRecord extends UpdatableRecordImpl<LoreEntriesRecord> {
     /**
      * Create a detached, initialised LoreEntriesRecord
      */
-    public LoreEntriesRecord(UUID id, UUID campaignId, String entryType, String title, String content, String[] tags, Boolean pinned, JSONB metadata, float[] searchVector, float[] embedding, String embeddingModel, OffsetDateTime embeddingUpdatedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public LoreEntriesRecord(UUID id, UUID campaignId, String entryType, String title, String content, String[] tags, Boolean pinned, JSONB metadata, float[] searchVector, float[] embedding, String embeddingModel, OffsetDateTime embeddingUpdatedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, Integer version) {
         super(LoreEntries.LORE_ENTRIES);
 
         setId(id);
@@ -258,6 +272,7 @@ public class LoreEntriesRecord extends UpdatableRecordImpl<LoreEntriesRecord> {
         setEmbeddingUpdatedAt(embeddingUpdatedAt);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setVersion(version);
         resetTouchedOnNotNull();
     }
 }

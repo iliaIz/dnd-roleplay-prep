@@ -7,10 +7,15 @@ import {
   Outlet,
   redirect,
 } from '@tanstack/react-router';
+import { GetCharacterParams, ListCampaignsQueryParams } from '@/api/generated/zod/index.zod';
 import { AppShell } from '@/components/layout/AppShell';
 import { Card } from '@/components/ui/card';
 import { currentUserQueryOptions } from '@/features/auth/auth-queries';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { CampaignPage } from '@/features/campaigns/CampaignPage';
+import { CampaignsPage } from '@/features/campaigns/CampaignsPage';
+import { CharacterPage } from '@/features/characters/CharacterPage';
+import { CheatSheetPage } from '@/features/characters/CheatSheetPage';
 import { HomePage } from '@/features/home/HomePage';
 import { queryClient } from '@/lib/query-client';
 
@@ -44,17 +49,61 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage,
 });
 
+async function requireUser({ context }: { context: RouterContext }) {
+  const user = await context.queryClient.ensureQueryData(currentUserQueryOptions);
+  if (!user) {
+    throw redirect({ to: '/login' });
+  }
+  return { user };
+}
+
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  beforeLoad: async ({ context }) => {
-    const user = await context.queryClient.ensureQueryData(currentUserQueryOptions);
-    if (!user) {
-      throw redirect({ to: '/login' });
-    }
-    return { user };
-  },
+  beforeLoad: requireUser,
   component: HomePage,
+});
+
+function campaignSearch(search: Record<string, unknown>): { page?: number } {
+  const page = ListCampaignsQueryParams.shape.page.safeParse(search.page);
+  return page.success && page.data ? { page: page.data } : {};
+}
+
+const campaignsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/campaigns',
+  beforeLoad: requireUser,
+  validateSearch: campaignSearch,
+  component: CampaignsPage,
+});
+
+const campaignRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/campaigns/$campaignId',
+  beforeLoad: requireUser,
+  validateSearch: campaignSearch,
+  component: CampaignPage,
+});
+
+function characterSearch(search: Record<string, unknown>): { campaignId?: string } {
+  const campaignId = GetCharacterParams.shape.campaignId.safeParse(search.campaignId);
+  return campaignId.success ? { campaignId: campaignId.data } : {};
+}
+
+const characterRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/characters/$characterId',
+  beforeLoad: requireUser,
+  validateSearch: characterSearch,
+  component: CharacterPage,
+});
+
+const cheatSheetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/characters/$characterId/cheat-sheet',
+  beforeLoad: requireUser,
+  validateSearch: characterSearch,
+  component: CheatSheetPage,
 });
 
 const loginRoute = createRoute({
@@ -77,7 +126,14 @@ function LoginRouteComponent() {
   return <LoginPage oauthError={search.error === 'oauth2'} />;
 }
 
-const routeTree = rootRoute.addChildren([indexRoute, loginRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  loginRoute,
+  campaignsRoute,
+  campaignRoute,
+  characterRoute,
+  cheatSheetRoute,
+]);
 
 export const router = createRouter({
   routeTree,
