@@ -205,6 +205,10 @@ describe('Characters', () => {
       'href',
       `/characters/${createdId}/cheat-sheet?campaignId=${campaignId}`,
     );
+    expect(screen.getByRole('link', { name: 'Подготовка к игре' })).toHaveAttribute(
+      'href',
+      `/characters/${createdId}/prep?campaignId=${campaignId}`,
+    );
     expect(screen.getByRole('link', { name: 'К кампании' })).toHaveAttribute('href', campaignPath);
   });
 

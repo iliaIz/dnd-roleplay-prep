@@ -9,21 +9,24 @@ import { queryClient } from '@/lib/query-client';
 
 const homeRoute = getRouteApi('/');
 
-const upcomingModes = [
+const prepModes = [
   {
     icon: MessageSquareText,
     title: 'Блиц-настройка',
     description: 'Короткие вопросы режиссёра и ответы строго от лица персонажа.',
+    soon: false,
   },
   {
     icon: Compass,
     title: 'Этюд / Дилемма',
     description: 'Голосовая сцена с NPC, которая бьёт в слабости и принципы героя.',
+    soon: true,
   },
   {
     icon: Target,
     title: 'Задачки на отыгрыш',
     description: 'Микро-цели на ближайшую сессию за столом.',
+    soon: false,
   },
 ];
 
@@ -79,8 +82,8 @@ export function HomePage() {
           С возвращением, {user.displayName}
         </h1>
         <p className="max-w-2xl text-sm text-[var(--ink-muted)]">
-          Кампании, лор и персонажи уже доступны, а новые режимы подготовки появятся на следующих
-          этапах.
+          Кампании, лор, персонажи, блиц-настройка, задачки и разбор сцены уже доступны. Голосовые
+          режимы появятся на следующем этапе.
         </p>
       </section>
 
@@ -117,23 +120,48 @@ export function HomePage() {
         )}
       </div>
 
-      <section aria-labelledby="upcoming-modes-heading" className="mt-8 space-y-4">
-        <h2 id="upcoming-modes-heading" className="text-base font-semibold">
-          Что будет в мастерской
+      <section aria-labelledby="prep-modes-heading" className="mt-8 space-y-4">
+        <h2 id="prep-modes-heading" className="text-base font-semibold">
+          Режимы подготовки
         </h2>
         <ul className="grid gap-4 sm:grid-cols-2">
-          {upcomingModes.map((mode) => (
-            <li key={mode.title}>
-              <Card className="h-full space-y-2">
+          {prepModes.map((mode) => {
+            const status = mode.soon
+              ? 'Скоро'
+              : lastCharacter
+                ? 'Открыть подготовку'
+                : 'Выбрать персонажа';
+            const card = (
+              <Card className="h-full space-y-2 hover:border-[var(--accent-brand)]">
                 <div className="flex items-center gap-2">
                   <mode.icon className="h-5 w-5 text-[var(--accent-brand)]" aria-hidden="true" />
                   <h3 className="text-base font-semibold">{mode.title}</h3>
                 </div>
                 <p className="text-sm text-[var(--ink-muted)]">{mode.description}</p>
-                <p className="text-xs font-medium text-[var(--ink-muted)]">Скоро</p>
+                <p className="text-xs font-medium text-[var(--ink-muted)]">{status}</p>
               </Card>
-            </li>
-          ))}
+            );
+            return (
+              <li key={mode.title}>
+                {mode.soon ? (
+                  card
+                ) : lastCharacter ? (
+                  <Link
+                    to="/characters/$characterId/prep"
+                    params={{ characterId: lastCharacter.characterId }}
+                    search={{ campaignId: lastCharacter.campaignId }}
+                    className="block h-full rounded-xl"
+                  >
+                    {card}
+                  </Link>
+                ) : (
+                  <Link to="/campaigns" className="block h-full rounded-xl">
+                    {card}
+                  </Link>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </section>
     </AppShell>

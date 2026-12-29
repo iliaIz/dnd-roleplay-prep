@@ -2,11 +2,11 @@ package com.dndprep.character.internal;
 
 import com.dndprep.campaign.CampaignQuery;
 import com.dndprep.identity.CurrentUserProvider;
+import com.dndprep.prep.RoleplayChallengeQuery;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Isolation;
@@ -23,11 +23,18 @@ class CheatSheetController {
     private final CurrentUserProvider users;
     private final CharacterRepository characters;
     private final CampaignQuery campaigns;
+    private final RoleplayChallengeQuery challenges;
 
-    CheatSheetController(CurrentUserProvider users, CharacterRepository characters, CampaignQuery campaigns) {
+    CheatSheetController(
+        CurrentUserProvider users,
+        CharacterRepository characters,
+        CampaignQuery campaigns,
+        RoleplayChallengeQuery challenges
+    ) {
         this.users = users;
         this.characters = characters;
         this.campaigns = campaigns;
+        this.challenges = challenges;
     }
 
     @GetMapping(value = "/api/v1/campaigns/{campaignId}/characters/{characterId}/cheat-sheet",
@@ -41,6 +48,7 @@ class CheatSheetController {
         UUID ownerId = users.requireCurrentUser().userId();
         var character = characters.get(ownerId, campaignId, characterId);
         var snapshot = campaigns.withPinnedLore(ownerId, campaignId);
-        return new CheatSheet(character, snapshot.campaign(), snapshot.pinnedLore(), List.of());
+        var activeChallenges = challenges.activeByCharacter(ownerId, campaignId, characterId);
+        return new CheatSheet(character, snapshot.campaign(), snapshot.pinnedLore(), activeChallenges);
     }
 }

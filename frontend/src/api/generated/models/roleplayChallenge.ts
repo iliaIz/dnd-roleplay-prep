@@ -10,6 +10,8 @@ import type { RoleplayChallengeStatus } from './roleplayChallengeStatus.ts';
 export interface RoleplayChallenge {
   id: string;
   characterId: string;
+  /** @nullable */
+  sourceSessionId?: string | null;
   title: string;
   triggerCue: string;
   status: RoleplayChallengeStatus;

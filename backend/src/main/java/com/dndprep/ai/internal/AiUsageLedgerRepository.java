@@ -6,11 +6,16 @@ import java.util.LinkedHashMap;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 class AiUsageLedgerRepository {
+
+    static final String OPERATION_BLITZ = "BLITZ";
+    static final String OPERATION_CHALLENGES = "CHALLENGES";
+    static final String OPERATION_POST_SCENE_ANALYSIS = "POST_SCENE_ANALYSIS";
 
     private static final AiUsageLedger LEDGER = AiUsageLedger.AI_USAGE_LEDGER;
     private static final String OPERATION_EMBEDDING = "EMBEDDING";
@@ -22,6 +27,46 @@ class AiUsageLedgerRepository {
     AiUsageLedgerRepository(DSLContext dsl, JsonMapper jsonMapper) {
         this.dsl = dsl;
         this.jsonMapper = jsonMapper;
+    }
+
+    void recordTextOperation(
+        UUID userId,
+        @Nullable UUID prepSessionId,
+        String operationType,
+        String model,
+        String promptVersion,
+        int inputTokens,
+        int outputTokens,
+        int latencyMs,
+        String status,
+        UUID characterId,
+        @Nullable Integer attempt
+    ) {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("schema_version", 1);
+        metadata.put("character_id", characterId.toString());
+        if (attempt != null) {
+            metadata.put("attempt", attempt);
+        }
+
+        var insert = dsl.insertInto(LEDGER)
+            .set(LEDGER.ID, UUID.randomUUID())
+            .set(LEDGER.USER_ID, userId)
+            .set(LEDGER.OPERATION_TYPE, operationType)
+            .set(LEDGER.MODEL, model)
+            .set(LEDGER.PROMPT_VERSION, promptVersion)
+            .set(LEDGER.INPUT_TOKENS, Math.max(0, inputTokens))
+            .set(LEDGER.OUTPUT_TOKENS, Math.max(0, outputTokens))
+            .set(LEDGER.AUDIO_SECONDS, BigDecimal.ZERO)
+            .set(LEDGER.LATENCY_MS, Math.max(0, latencyMs))
+            .set(LEDGER.STATUS, status)
+            .set(LEDGER.METADATA, JSONB.valueOf(jsonMapper.writeValueAsString(metadata)));
+        if (prepSessionId == null) {
+            insert.setNull(LEDGER.PREP_SESSION_ID);
+        } else {
+            insert.set(LEDGER.PREP_SESSION_ID, prepSessionId);
+        }
+        insert.execute();
     }
 
     void recordEmbedding(

@@ -1,5 +1,5 @@
 @NullMarked
-@ApplicationModule(allowedDependencies = {"shared", "identity", "campaign", "character"})
+@ApplicationModule(allowedDependencies = {"shared", "identity"})
 package com.dndprep.prep;
 
 import org.jspecify.annotations.NullMarked;

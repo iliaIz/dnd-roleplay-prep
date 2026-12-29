@@ -79,8 +79,14 @@ app:
     api-version: v1beta
     base-url: ${GEMINI_BASE_URL:}
   ai:
+    text-model: ${GEMINI_TEXT_MODEL:gemini-2.5-flash}
     embedding-retry:
       enabled: ${APP_EMBEDDING_RETRY_ENABLED:true}
       interval: ${APP_EMBEDDING_RETRY_INTERVAL:PT15S}
       initial-delay: ${APP_EMBEDDING_RETRY_INITIAL_DELAY:PT15S}
       base-delay: ${APP_EMBEDDING_RETRY_BASE_DELAY:PT5S}
+    analysis-retry:
+      enabled: ${APP_ANALYSIS_RETRY_ENABLED:true}
+      interval: ${APP_ANALYSIS_RETRY_INTERVAL:PT15S}
+      initial-delay: ${APP_ANALYSIS_RETRY_INITIAL_DELAY:PT15S}
+      base-delay: ${APP_ANALYSIS_RETRY_BASE_DELAY:PT5S}

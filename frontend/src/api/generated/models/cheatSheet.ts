@@ -15,6 +15,6 @@ export interface CheatSheet {
   campaign: CampaignSummary;
   /** All pinned entries of the campaign, updatedAt DESC, id ASC */
   pinnedLore: LoreEntry[];
-  /** Always empty in stage 2 (prep module is out of scope) */
+  /** ACTIVE roleplay challenges of the character, createdAt DESC, id ASC */
   activeChallenges: RoleplayChallenge[];
 }

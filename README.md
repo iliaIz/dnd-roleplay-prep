@@ -1,6 +1,6 @@
 # D&D Roleplay Prep
 
-Веб-сервис для подготовки и настройки на отыгрыш персонажа перед сессиями D&D / НРИ: кампании и лор, карточки персонажей, режимы подготовки и голосовые этюды. Сейчас реализован **Этап 1 — фундамент, Docker и контракты**; доменные модули `campaign`, `character`, `prep`, `ai` зарезервированы под этапы 2–4.
+Веб-сервис для подготовки и настройки на отыгрыш персонажа перед сессиями D&D / НРИ: кампании и лор, карточки персонажей, режимы подготовки и голосовые этюды. Сейчас реализованы **этапы 1–3**: фундамент и контракты, кампании/лор/персонажи, «Шпаргалка», текстовые режимы подготовки («Блиц-настройка», «Задачки на отыгрыш», разбор транскрипта сцены) и журнал AI-вызовов. Голосовой контур — этап 4.
 
 ## Стек
 
@@ -40,6 +40,8 @@ docker compose -f compose.dev.yaml up --build
 - Фронтенд с HMR: http://localhost:5173
 - Бэкенд: http://localhost:8080 (health: `/actuator/health/readiness`, OpenAPI: `/api/v1/openapi.json`, Swagger UI: `/api/v1/docs`)
 - В dev-профиле включён локальный вход (`APP_AUTH_DEV_LOGIN_ENABLED=true`): на странице `/login` введите идентификатор (например, `gm_alex`).
+- Подготовка к игре доступна со страницы персонажа («Подготовка к игре») по адресу `/characters/{characterId}/prep?campaignId={campaignId}`: блиц-настройка, задачки на отыгрыш и разбор транскрипта сцены.
+- Без `GEMINI_API_KEY` AI-эндпоинты честно отвечают `503`, а ручные сценарии (транскрипт, список и статусы задачек, «Шпаргалка») продолжают работать.
 - Vite проксирует `/api`, `/oauth2`, `/login/oauth2` и `/ws` на `backend:8080`, поэтому cookie сессии работают с того же origin.
 - Только БД: `docker compose -f compose.dev.yaml up postgres` (порт `5432` проброшен для IDE / DB-клиента).
 
@@ -123,12 +125,13 @@ docker compose pull && docker compose up -d && docker image prune -f
 | `APP_AUTH_DEV_LOGIN_ENABLED` | Локальный dev-вход (только для dev/test) |
 | `APP_COOKIE_SECURE` | Флаг `Secure` у cookie сессии (в prod всегда `true`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | OAuth2-провайдеры |
-| `GEMINI_API_KEY` | Ключ Gemini (этапы 3–4) |
+| `GEMINI_API_KEY` | Ключ Gemini для текстовых режимов этапа 3 и голоса этапа 4 (без ключа AI-эндпоинты возвращают `503`) |
+| `GEMINI_TEXT_MODEL` | Необязательная модель Gemini для текстовых операций (по умолчанию `gemini-2.5-flash`) |
 | `GHCR_OWNER`, `IMAGE_TAG` | Образы GHCR для `compose.yaml` |
 
 ## Статус этапов
 
 - [x] **Этап 1 — фундамент, Docker и контракты:** монорепо, Docker/Compose, Flyway V1 + jOOQ, Session Auth (OAuth2 + dev-вход), OpenAPI → Orval, CI → GHCR, Caddy-пример.
-- [ ] Этап 2 — доменное ядро и «Шпаргалка» (`campaign`, `character`, гибридный поиск по лору).
-- [ ] Этап 3 — текстовые режимы и DirectorAnalyzer (`ContextAssembler`, `ai_usage_ledger`, «Блиц» и «Задачки»).
+- [x] **Этап 2 — доменное ядро и «Шпаргалка»:** кампании и лор, персонажи, гибридный поиск по лору, «Шпаргалка» с якорями и закреплённым лором.
+- [x] **Этап 3 — текстовые режимы и DirectorAnalyzer:** `ContextAssembler`, версионируемые промпты, `ai_usage_ledger`, «Блиц-настройка», «Задачки на отыгрыш» (включая активные задачки на «Шпаргалке») и фоновый разбор транскрипта с дословными цитатами.
 - [ ] Этап 4 — голосовой контур (Gemini Live, AudioWorklet, WebSocket-стриминг).

@@ -3,7 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getGetCurrentUserQueryKey } from '@/api/generated/endpoints';
-import type { Character, CheatSheet, LoreEntry } from '@/api/generated/models';
+import type { Character, CheatSheet, LoreEntry, RoleplayChallenge } from '@/api/generated/models';
 import { LoreEntryType } from '@/api/generated/models';
 import { router } from '@/router';
 import { LAST_CHARACTER_STORAGE_KEY } from './character-utils';
@@ -68,6 +68,17 @@ const sheet: CheatSheet = {
   },
   pinnedLore: [pinnedLore],
   activeChallenges: [],
+};
+
+const challenge: RoleplayChallenge = {
+  id: '33333333-3333-4333-8333-333333333333',
+  characterId,
+  sourceSessionId: null,
+  title: 'Сдержать слово',
+  triggerCue: 'Когда давят на страх.',
+  status: 'ACTIVE',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-02T00:00:00Z',
 };
 
 const request = vi.fn<typeof fetch>();
@@ -151,6 +162,14 @@ describe('Cheat sheet', () => {
       'href',
       `/characters/${characterId}?campaignId=${campaignId}`,
     );
+    expect(screen.getByRole('link', { name: 'Подготовка к игре' })).toHaveAttribute(
+      'href',
+      `/characters/${characterId}/prep?campaignId=${campaignId}`,
+    );
+    expect(within(challenges).getByRole('link', { name: 'Перейти к подготовке' })).toHaveAttribute(
+      'href',
+      `/characters/${characterId}/prep?campaignId=${campaignId}`,
+    );
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'К кампании' })).toHaveAttribute(
       'href',
@@ -160,6 +179,21 @@ describe('Cheat sheet', () => {
       campaignId,
       characterId,
     });
+  });
+
+  it('shows active roleplay challenges with status labels', async () => {
+    const sheetWithChallenge: CheatSheet = { ...sheet, activeChallenges: [challenge] };
+    openPage(cheatSheetPath, (url, method) => {
+      if (method === 'GET' && url.pathname === notation) return Response.json(sheetWithChallenge);
+      return undefined;
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Шпаргалка: Мара' })).toBeVisible();
+    const challenges = screen.getByRole('region', { name: 'Задачки на отыгрыш' });
+    expect(within(challenges).getByRole('heading', { name: 'Сдержать слово' })).toBeVisible();
+    expect(within(challenges).getByText('Когда давят на страх.')).toBeVisible();
+    expect(within(challenges).getByText('Активна')).toBeVisible();
+    expect(within(challenges).queryByText('Активных задачек пока нет')).not.toBeInTheDocument();
   });
 
   it('shows a not-found state for a missing or unowned character', async () => {

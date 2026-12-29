@@ -1,0 +1,20 @@
+{
+  "inCharacterHits": [
+    {
+      "quote": "Я достаю меч и бросаюсь в бой",
+      "trait": "Храбрость",
+      "explanation": "Такой реплики в транскрипте нет."
+    }
+  ],
+  "outOfCharacterBreaks": [],
+  "suggestedStateUpdates": {
+    "emotionalTone": "Азарт",
+    "activeHooks": []
+  },
+  "newChallenges": [
+    {
+      "title": "Ложная цель",
+      "triggerCue": "Когда стража отступает"
+    }
+  ]
+}

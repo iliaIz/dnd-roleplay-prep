@@ -42,6 +42,8 @@ public class OpenApiConfig {
                 .addResponses("PreconditionFailed", problem("Version mismatch. currentVersion carries the stored version"))
                 .addResponses("TooManyRequests", problem("Rate limit exceeded")
                     .addHeaderObject("Retry-After", new Header().schema(new IntegerSchema())))
+                .addResponses("BadGateway", problem("AI provider error or invalid structured response"))
+                .addResponses("ServiceUnavailable", problem("AI is not configured or unavailable"))
                 .addSecuritySchemes("sessionCookie", new SecurityScheme()
                     .type(SecurityScheme.Type.APIKEY)
                     .in(SecurityScheme.In.COOKIE)
