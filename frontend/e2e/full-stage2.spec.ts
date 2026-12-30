@@ -191,7 +191,7 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
     await expect(page.getByRole('link', { name: 'К кампании' })).toBeVisible();
   });
 
-  await test.step('home links blitz and challenges to the last character while only the voice mode stays "Скоро"', async () => {
+  await test.step('home links all prep modes to the last character without any "Скоро" badge', async () => {
     await page.getByRole('link', { name: 'Tabletop Prep' }).click();
     await expect(
       page.getByRole('heading', { name: `С возвращением, ${displayName}` }),
@@ -201,10 +201,16 @@ test('full stage 2 scenario: campaign, lore search, character and cheat sheet on
       'href',
       /\/characters\/[0-9a-f-]+\/cheat-sheet\?campaignId=[0-9a-f-]+$/,
     );
-    await expect(page.getByText('Скоро')).toHaveCount(1);
-    await expect(
-      page.locator('li').filter({ has: page.getByRole('heading', { name: 'Этюд / Дилемма' }) }),
-    ).toContainText('Скоро');
+    await expect(page.getByText('Скоро')).toHaveCount(0);
+    const voiceCard = page
+      .locator('li')
+      .filter({ has: page.getByRole('heading', { name: 'Этюд / Дилемма' }) });
+    await expect(voiceCard).not.toContainText('Скоро');
+    await expect(voiceCard).toContainText('Открыть голосовую сцену');
+    await expect(voiceCard.getByRole('link')).toHaveAttribute(
+      'href',
+      /\/characters\/[0-9a-f-]+\/voice\?campaignId=[0-9a-f-]+$/,
+    );
     for (const title of ['Блиц-настройка', 'Задачки на отыгрыш']) {
       const card = page.locator('li').filter({ has: page.getByRole('heading', { name: title }) });
       await expect(card).not.toContainText('Скоро');
