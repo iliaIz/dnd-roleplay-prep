@@ -50,7 +50,7 @@ public final class GeminiStubServer implements AutoCloseable {
         server.setExecutor(executor);
         server.createContext("/", this::handle);
         server.start();
-        live = new GeminiLiveStubServer();
+        live = new GeminiLiveStubServer(this);
     }
 
     public String baseUrl() {
@@ -375,20 +375,33 @@ public final class GeminiStubServer implements AutoCloseable {
 
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
-            Reply current = reply;
             String path = exchange.getRequestURI().getPath();
             String body = new String(exchange.getRequestBody().readAllBytes(), UTF_8);
-            journal.add(new Request(exchange.getRequestMethod(), path, body));
-            // Record the attempt before waiting, even if the caller times out.
-            Thread.sleep(current.delay());
-            TextResponse text = path.endsWith(":generateContent") ? nextText(current.text()) : null;
-            byte[] response = JSON.writeValueAsBytes(current.body(path, text));
+            RestResponse response;
+            try {
+                response = respondRest(exchange.getRequestMethod(), path, body);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(current.status(), response.length);
-            exchange.getResponseBody().write(response);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            exchange.sendResponseHeaders(response.status(), response.body().length);
+            exchange.getResponseBody().write(response.body());
         }
+    }
+
+    /** Records and answers one REST call; shared by the HTTP listener and the Live port's REST fallback. */
+    RestResponse respondRest(String method, String path, String body) throws IOException, InterruptedException {
+        Reply current = reply;
+        journal.add(new Request(method, path, body));
+        // Record the attempt before waiting, even if the caller times out.
+        Thread.sleep(current.delay());
+        TextResponse text = path.endsWith(":generateContent") ? nextText(current.text()) : null;
+        byte[] response = JSON.writeValueAsBytes(current.body(path, text));
+        return new RestResponse(current.status(), response);
+    }
+
+    record RestResponse(int status, byte[] body) {
     }
 
     private TextResponse nextText(TextResponse fallback) {

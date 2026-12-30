@@ -61,6 +61,7 @@ public final class GeminiLiveStubServer implements AutoCloseable {
     private static final JsonNode EMPTY_OBJECT = JSON.readTree("{}");
 
     private final ServerSocket serverSocket;
+    private final GeminiStubServer rest;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Object monitor = new Object();
     private final Object stepLock = new Object();
@@ -80,7 +81,8 @@ public final class GeminiLiveStubServer implements AutoCloseable {
     private int failAfterAccepted = -1;
     private int failAfterStatus = 503;
 
-    GeminiLiveStubServer() {
+    GeminiLiveStubServer(GeminiStubServer rest) {
+        this.rest = rest;
         try {
             serverSocket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         } catch (IOException e) {
@@ -378,6 +380,12 @@ public final class GeminiLiveStubServer implements AutoCloseable {
             path = head.path();
             headers = head.headers();
 
+            if ("POST".equalsIgnoreCase(method) && path.startsWith("/v1beta/")) {
+                recorded = true;
+                handleRest(socket, in, out, head);
+                return;
+            }
+
             int rejectStatus = validateHandshake(head);
             if (rejectStatus != 0) {
                 recordHandshake(new LiveHandshake(attemptId, method, path, headers, false, rejectStatus));
@@ -418,6 +426,53 @@ public final class GeminiLiveStubServer implements AutoCloseable {
             }
             closeQuietly(socket);
         }
+    }
+
+    /** Serves REST generateContent/embedContent requests on the Live port so one base URL works for both. */
+    private void handleRest(Socket socket, InputStream in, OutputStream out, RequestHead head) throws IOException {
+        int contentLength = 0;
+        String rawLength = header(head.headers(), "content-length");
+        if (rawLength != null && !rawLength.isBlank()) {
+            try {
+                contentLength = Integer.parseInt(rawLength.trim());
+            } catch (NumberFormatException ignored) {
+                contentLength = 0;
+            }
+        }
+        byte[] body = contentLength > 0 ? readFully(in, contentLength) : new byte[0];
+        GeminiStubServer.RestResponse response;
+        try {
+            response = rest.respondRest(head.method(), head.path(), new String(body, UTF_8));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted handling REST request", e);
+        }
+        String statusBlock = "HTTP/1.1 " + response.status() + " " + reasonPhrase(response.status()) + "\r\n"
+            + "Content-Type: application/json\r\n"
+            + "Content-Length: " + response.body().length + "\r\n"
+            + "Connection: close\r\n\r\n";
+        try {
+            out.write(statusBlock.getBytes(UTF_8));
+            out.write(response.body());
+            out.flush();
+        } finally {
+            closeQuietly(socket);
+        }
+    }
+
+    private static String reasonPhrase(int status) {
+        return switch (status) {
+            case 200 -> "OK";
+            case 400 -> "Bad Request";
+            case 401 -> "Unauthorized";
+            case 403 -> "Forbidden";
+            case 404 -> "Not Found";
+            case 405 -> "Method Not Allowed";
+            case 429 -> "Too Many Requests";
+            case 500 -> "Internal Server Error";
+            case 503 -> "Service Unavailable";
+            default -> "Error";
+        };
     }
 
     private void recordHandshake(LiveHandshake handshake) {
