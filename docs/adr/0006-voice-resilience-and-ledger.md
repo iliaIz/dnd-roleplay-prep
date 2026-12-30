@@ -1,6 +1,6 @@
 ---
 status: accepted
-verification: pending
+verification: verified
 date: 2026-12-29
 ---
 
@@ -18,9 +18,10 @@ date: 2026-12-29
 - **Транскрипт.** Живой транскрипт копится в памяти (последовательные фрагменты одной роли сливаются в одну реплику с безопасным лимитом 200 реплик и 4000 символов на реплику для совместимости с контрактом `prep_sessions`) и отдаётся клиенту событиями `transcript_delta`; на `end_scene` (если есть хотя бы одна непустая реплика — иначе см. ADR 0005) или закрытии WS одной транзакцией пишется в `prep_sessions.transcript` (PLAYER — input-транскрипция, DIRECTOR — output). Дедупликация защищает от повтора реплик при переподключении апстрима. Падение процесса до закрытия теряет незавершённый транскрипт.
 
 ## Verification & Guardrail
-- Test Seam (pending): `GeminiStubServer` с loopback RFC 6455 `ServerSocket` WS-сервером проверяет переполнение очереди (дроп старых кадров, сохранность control-событий), `interrupted` → `barge_in`, `goAway`/resumption без разрыва клиента, fallback без handle, 3 неудачных reconnect → `1011`, `lookup_lore` → `toolResponse` + `contextUpdate` с ограничением размера и дедупликацией, `toolCallCancellation`.
-- Guardrail (pending): интеграционные тесты сверяют строки ledger (`LIVE_SCENE` одна на сессию, `LORE_LOOKUP` ровно одна на каждый tool call с `prep_session_id` и `character_id`, `audio_seconds`, `promptTokenCount`/`responseTokenCount`, статусы `SUCCESS`/`CANCELLED`/`ERROR`, `metadata.resumptions`/`skipped_analysis`, отсутствие строк без ключа).
-- Guardrail (pending): тест проверяет, что при отключении до `end_scene` транскрипт сохранён, статус `ACTIVE`/`PAUSED` (не `ANALYZING`), Outbox-событие не опубликовано.
+- Test Seam (verified): `GeminiStubServer` с loopback RFC 6455 WS-сервером и `VoiceAudioQueueTest` проверяют переполнение очереди (дроп старых кадров, сохранность control-событий), `interrupted` → `barge_in` (`VoiceAudioStreamIntegrationTest`), `goAway`/resumption без разрыва клиента, fallback без handle, 3 неудачных reconnect → `1011` (`VoiceResumptionIntegrationTest`), `lookup_lore` → `toolResponse` + `contextUpdate` с ограничением размера и дедупликацией, `toolCallCancellation` (`VoiceLookupLoreIntegrationTest`), переключение режимов (`VoiceModeSwitchIntegrationTest`).
+- Guardrail (verified): интеграционные тесты сверяют строки ledger (`LIVE_SCENE` одна на сессию — `VoiceSceneLifecycleIntegrationTest`, `VoiceResumptionIntegrationTest`, `VoiceEndSceneIntegrationTest`; `LORE_LOOKUP` ровно одна на каждый tool call с `prep_session_id` и `character_id` — `VoiceLookupLoreIntegrationTest`; `audio_seconds` — `VoiceAudioStreamIntegrationTest`; `promptTokenCount`/`responseTokenCount`, статусы `SUCCESS`/`CANCELLED`/`ERROR`, `metadata.resumptions`/`skipped_analysis`; отсутствие строк без ключа — `VoiceSceneUnavailableIntegrationTest`).
+- Guardrail (verified): при отключении до `end_scene` транскрипт сохранён, статус `ACTIVE`/`PAUSED` (не `ANALYZING`), Outbox-событие не опубликовано — `VoiceModeSwitchIntegrationTest` и `VoiceSceneLifecycleIntegrationTest`.
+- Guardrail (verified): `./gradlew check` в CI (backend, включая Testcontainers) и `npm run lint && npm run typecheck && npm run test && npm run build` (frontend); ручная проверка с реальным `GEMINI_API_KEY` и микрофоном — ожидаемая продуктовая проверка владельца, не входит в CI.
 
 ## Consequences
 - **Positive**: ограниченная память и задержка при медленном клиенте/апстриме; перебивание без накопленной задержки; прозрачное для пользователя переподключение к Gemini; полный учёт вызовов без новых таблиц и миграций.

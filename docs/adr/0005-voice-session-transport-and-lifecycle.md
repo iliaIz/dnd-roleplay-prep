@@ -1,6 +1,6 @@
 ---
 status: accepted
-verification: pending
+verification: verified
 date: 2026-12-29
 ---
 
@@ -25,12 +25,13 @@ date: 2026-12-29
 - **Модульные границы.** `ai` владеет `/ws/voice`, `GeminiLiveTransport`, `LiveVoiceGateway`, промптами и ledger; `prep` владеет созданием голосовой сессии (`createVoiceScene`), сохранением транскрипта и публикацией события разбора; `WebSocketOriginHandshakeInterceptor` выносится в публичный API модуля `identity` и регистрируется в `ai`. `SecurityConfig` и остальные части `identity` не меняются.
 
 ## Verification & Guardrail
-- Test Seam (pending): `@SpringBootTest(RANDOM_PORT)` + raw WebSocket-клиент против `/ws/voice/{sessionId}`, реальная session cookie и Origin, Testcontainers PostgreSQL 18 + pgvector, `GeminiStubServer` с отдельным loopback RFC 6455 `ServerSocket` WS-сервером (`ws://127.0.0.1:0`, проверка `x-goog-api-key`, `setup`, аудио, транскриптов, `toolCall`/`toolCallCancellation`, `interrupted`, `goAway`/resumption и обрыва TCP); без внутренних моков.
-- Guardrail (pending): отказ handshake при чужом Origin — `403`, без сессии — `401`, чужая сессия — `404`, не-`ACTIVE`/повторное подключение — `409`.
-- Guardrail (pending): отсутствие `GEMINI_API_KEY` даёт `503` на создание голосовой сессии и не создаёт строку `prep_sessions` или `ai_usage_ledger`.
-- Guardrail (pending): `end_scene` с пустым транскриптом не переводит сессию в `ANALYZING` и не публикует событие в Outbox.
-- Guardrail (pending): длины `live_scene_v1.md` и `coach_pause_v1.md` не превышают `ContextAssembler.INSTRUCTION_CAP` (без тихого усечения `…`).
-- Guardrail (pending): текстовые эндпоинты этапа 3 и существующие тесты остаются без изменений.
+- Test Seam (verified): интеграционные тесты `@SpringBootTest(RANDOM_PORT)` + raw WebSocket-клиент против `/ws/voice/{sessionId}` с реальной session cookie и Origin, Testcontainers PostgreSQL 18 + pgvector и `GeminiStubServer` с отдельным loopback RFC 6455 WS-сервером (`ws://127.0.0.1:0`, проверка `x-goog-api-key`, `setup`, аудио, транскриптов, `toolCall`/`toolCallCancellation`, `interrupted`, `goAway`/resumption и обрыва TCP). Без внутренних моков; транспорт дополнительно покрыт `JdkGeminiLiveTransportTest` и `GeminiStubServerLiveTest`.
+- Guardrail (verified): отказ handshake при чужом Origin — `403`, без сессии — `401`, чужая сессия — `404`, не-`ACTIVE`/повторное подключение — `409` — `VoiceSceneLifecycleIntegrationTest`.
+- Guardrail (verified): отсутствие `GEMINI_API_KEY` даёт `503` на создание голосовой сессии и не создаёт строку `prep_sessions` или `ai_usage_ledger` — `VoiceSceneUnavailableIntegrationTest`.
+- Guardrail (verified): `end_scene` с пустым транскриптом не переводит сессию в `ANALYZING` и не публикует событие в Outbox; непустой транскрипт запускает Outbox-разбор — `VoiceEndSceneIntegrationTest`.
+- Guardrail (verified): длины `live_scene_v1.md` и `coach_pause_v1.md` не превышают `ContextAssembler.INSTRUCTION_CAP` (без тихого усечения `…`) — `LiveScenePromptTest`, `CoachPausePromptTest`.
+- Guardrail (verified): текстовые эндпоинты этапа 3 и существующие тесты остаются без изменений — полный `./gradlew check` в CI (backend) и `npm run lint && npm run typecheck && npm run test && npm run build` (frontend).
+- UI-контур (verified): `frontend/src/features/voice/voice.test.tsx`, `frontend/src/features/home/home.test.tsx`, `frontend/src/features/prep/prep.test.tsx` и `frontend/src/features/characters/characters.test.tsx`; сквозной сценарий без ключа — `frontend/e2e/full-stage4.spec.ts` (Playwright на dev-стеке без `GEMINI_API_KEY`). Ручная проверка с реальным `GEMINI_API_KEY` и микрофоном — ожидаемая продуктовая проверка владельца, не входит в CI.
 
 ## Consequences
 - **Positive**: ownership- и validation-проверки переиспользуют REST-слой; нет миграций (`LIVE_SCENE` уже существует); `JdkGeminiLiveTransport` даёт надёжную детекцию обрыва и тестируется по чистому `ws://` без TLS-хаков и новых зависимостей; пустой транскрипт не жжёт токены Gemini; единый Outbox-разбор для текста и голоса.
