@@ -193,6 +193,10 @@ describe('Prep page', () => {
       'href',
       `/characters/${characterId}/cheat-sheet?campaignId=${campaignId}`,
     );
+    expect(screen.getByRole('link', { name: 'Этюд / Дилемма' })).toHaveAttribute(
+      'href',
+      `/characters/${characterId}/voice?campaignId=${campaignId}`,
+    );
     expect(
       await screen.findByText(
         'Задачек пока нет. Сгенерируйте их здесь или разберите сцену в разделе «Разбор транскрипта».',

@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
-import { ArrowLeft, ClipboardList } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Compass } from 'lucide-react';
 import { useEffect } from 'react';
 import { useGetCharacter } from '@/api/generated/endpoints';
 import { GetCharacterParams } from '@/api/generated/zod/index.zod';
@@ -70,6 +70,15 @@ export function PrepPage() {
               className={linkButtonClass}
             >
               <ArrowLeft className="size-4" aria-hidden="true" />К персонажу
+            </Link>
+            <Link
+              to="/characters/$characterId/voice"
+              params={{ characterId }}
+              search={{ campaignId }}
+              className={linkButtonClass}
+            >
+              <Compass className="size-5" aria-hidden="true" />
+              Этюд / Дилемма
             </Link>
             <Link
               to="/characters/$characterId/cheat-sheet"
