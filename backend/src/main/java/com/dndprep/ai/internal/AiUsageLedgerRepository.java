@@ -142,6 +142,35 @@ class AiUsageLedgerRepository {
             .execute();
     }
 
+    void recordVoiceLoreLookup(
+        UUID userId,
+        UUID prepSessionId,
+        String model,
+        String promptVersion,
+        int latencyMs,
+        String status,
+        UUID characterId
+    ) {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("schema_version", 1);
+        metadata.put("character_id", characterId.toString());
+
+        dsl.insertInto(LEDGER)
+            .set(LEDGER.ID, UUID.randomUUID())
+            .set(LEDGER.USER_ID, userId)
+            .set(LEDGER.PREP_SESSION_ID, prepSessionId)
+            .set(LEDGER.OPERATION_TYPE, OPERATION_LORE_LOOKUP)
+            .set(LEDGER.MODEL, model)
+            .set(LEDGER.PROMPT_VERSION, promptVersion)
+            .set(LEDGER.INPUT_TOKENS, 0)
+            .set(LEDGER.OUTPUT_TOKENS, 0)
+            .set(LEDGER.AUDIO_SECONDS, BigDecimal.ZERO)
+            .set(LEDGER.LATENCY_MS, Math.max(0, latencyMs))
+            .set(LEDGER.STATUS, status)
+            .set(LEDGER.METADATA, JSONB.valueOf(jsonMapper.writeValueAsString(metadata)))
+            .execute();
+    }
+
     void recordLoreLookup(
         UUID userId,
         String model,

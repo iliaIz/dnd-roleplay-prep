@@ -3,6 +3,7 @@ package com.dndprep.ai.internal;
 import com.dndprep.ai.internal.GeminiLiveTransport.LiveConnectRequest;
 import com.dndprep.ai.internal.GeminiLiveTransport.LiveListener;
 import com.dndprep.ai.internal.GeminiLiveTransport.LiveUpstream;
+import com.dndprep.campaign.LoreSearchPort;
 import com.dndprep.prep.PrepSessionCommand;
 import com.dndprep.prep.PrepSessionStatus;
 import com.dndprep.prep.TranscriptTurnInput;
@@ -54,11 +55,15 @@ class LiveVoiceGateway {
     private static final String UPSTREAM_AUDIO_MIME = "audio/pcm;rate=16000";
     private static final String BARGE_IN_JSON = "{\"type\":\"barge_in\"}";
     private static final long SEND_WAIT_SECONDS = 10L;
+    private static final int LORE_RESULT_LIMIT = 3;
+    private static final int LORE_BLOCK_MAX_CHARS = 1200;
+    private static final String ABSENCE_TEXT = "Сведений не найдено.";
 
     private final GeminiLiveTransport transport;
     private final TextGenerationGateway textGateway;
     private final PrepSessionCommand prep;
     private final ContextAssembler contextAssembler;
+    private final LoreSearchPort loreSearch;
     private final PromptRegistry prompts;
     private final AiUsageLedgerRepository ledger;
     private final VoiceSessionRegistry registry;
@@ -72,6 +77,7 @@ class LiveVoiceGateway {
         TextGenerationGateway textGateway,
         PrepSessionCommand prep,
         ContextAssembler contextAssembler,
+        LoreSearchPort loreSearch,
         PromptRegistry prompts,
         AiUsageLedgerRepository ledger,
         VoiceSessionRegistry registry,
@@ -83,6 +89,7 @@ class LiveVoiceGateway {
         this.textGateway = textGateway;
         this.prep = prep;
         this.contextAssembler = contextAssembler;
+        this.loreSearch = loreSearch;
         this.prompts = prompts;
         this.ledger = ledger;
         this.registry = registry;
@@ -428,6 +435,208 @@ class LiveVoiceGateway {
         return jsonMapper.writeValueAsString(root);
     }
 
+    private void handleToolCall(VoiceConnection connection, JsonNode toolCall) {
+        if (connection.finalized.get()) {
+            return;
+        }
+        JsonNode functionCalls = toolCall.get("functionCalls");
+        if (functionCalls == null || !functionCalls.isArray()) {
+            return;
+        }
+        for (JsonNode functionCall : functionCalls) {
+            if (functionCall == null || !functionCall.isObject()) {
+                continue;
+            }
+            JsonNode idNode = functionCall.get("id");
+            if (idNode == null || !idNode.isString() || idNode.asString().isBlank()) {
+                continue;
+            }
+            JsonNode nameNode = functionCall.get("name");
+            String name = nameNode != null && nameNode.isString() ? nameNode.asString() : "";
+            if (!"lookup_lore".equals(name)) {
+                log.warn("Ignoring unsupported voice tool call sessionId={}", connection.sessionId);
+                continue;
+            }
+            String callId = idNode.asString();
+            JsonNode args = functionCall.get("args");
+            String query = "";
+            if (args != null && args.isObject()) {
+                JsonNode queryNode = args.get("query");
+                if (queryNode != null && queryNode.isString()) {
+                    query = queryNode.asString().strip();
+                }
+            }
+            LoreCall call = new LoreCall(callId, query);
+            connection.loreCalls.put(callId, call);
+            Thread.ofVirtual()
+                .name("voice-lore-" + connection.sessionId)
+                .start(() -> runLoreLookup(connection, call));
+        }
+    }
+
+    private void handleToolCallCancellation(VoiceConnection connection, JsonNode cancellation) {
+        JsonNode ids = cancellation.get("ids");
+        if (ids == null || !ids.isArray()) {
+            return;
+        }
+        for (JsonNode idNode : ids) {
+            if (idNode == null || !idNode.isString()) {
+                continue;
+            }
+            LoreCall call = connection.loreCalls.get(idNode.asString());
+            if (call == null) {
+                continue;
+            }
+            synchronized (call) {
+                if (!call.responded) {
+                    call.cancelled = true;
+                }
+            }
+        }
+    }
+
+    private void runLoreLookup(VoiceConnection connection, LoreCall call) {
+        try {
+            long startNanos = System.nanoTime();
+            List<LoreSearchPort.Candidate> top = List.of();
+            boolean error;
+            if (call.query.isEmpty()) {
+                log.warn("Ignoring lookup_lore with blank query sessionId={} callId={}",
+                    connection.sessionId, call.id);
+                error = true;
+            } else {
+                try {
+                    top = searchLore(connection, call.query);
+                    error = false;
+                } catch (RuntimeException ex) {
+                    log.warn(
+                        "Voice lookup_lore failed sessionId={} callId={} error={}",
+                        connection.sessionId,
+                        call.id,
+                        ex.getClass().getSimpleName()
+                    );
+                    error = true;
+                }
+            }
+            int latencyMs = elapsedMillis(startNanos);
+            synchronized (call) {
+                if (call.cancelled || connection.finalized.get()) {
+                    recordLoreLedger(connection, latencyMs, "CANCELLED");
+                    return;
+                }
+                call.responded = true;
+            }
+            String output = error ? ABSENCE_TEXT : snippets(top);
+            String toolResponse = toolResponseJson(call.id, output);
+            if (!sendUpstream(connection, toolResponse, "toolResponse")) {
+                recordLoreLedger(connection, latencyMs, "ERROR");
+                return;
+            }
+            if (!error) {
+                connection.addLore(top);
+                if (connection.mode == VoiceMode.ACTOR) {
+                    String contextUpdate = contextUpdateJson(systemInstruction(connection, VoiceMode.ACTOR));
+                    if (!sendUpstream(connection, contextUpdate, "contextUpdate")) {
+                        recordLoreLedger(connection, latencyMs, "ERROR");
+                        return;
+                    }
+                }
+            }
+            recordLoreLedger(connection, latencyMs, error ? "ERROR" : "SUCCESS");
+        } finally {
+            connection.loreCalls.remove(call.id, call);
+        }
+    }
+
+    private List<LoreSearchPort.Candidate> searchLore(VoiceConnection connection, String query) {
+        LoreSearchPort.Candidates candidates = loreSearch.candidates(
+            connection.ownerId,
+            connection.campaignId,
+            new LoreSearchPort.Query(query, null, null, LoreSearchService.MIN_PER_BRANCH),
+            null
+        );
+        return LoreSearchService.rankCandidates(candidates).stream()
+            .limit(LORE_RESULT_LIMIT)
+            .map(LoreSearchService.RankedCandidate::candidate)
+            .toList();
+    }
+
+    private static String snippets(List<LoreSearchPort.Candidate> candidates) {
+        if (candidates.isEmpty()) {
+            return ABSENCE_TEXT;
+        }
+        List<String> lines = new ArrayList<>(candidates.size());
+        for (LoreSearchPort.Candidate candidate : candidates) {
+            String snippet = candidate.snippet() == null ? "" : candidate.snippet().strip();
+            lines.add(snippet.isEmpty() ? candidate.title() : candidate.title() + ": " + snippet);
+        }
+        return String.join("\n", lines);
+    }
+
+    private String toolResponseJson(String callId, String output) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("output", output);
+        Map<String, Object> functionResponse = new LinkedHashMap<>();
+        functionResponse.put("id", callId);
+        functionResponse.put("name", "lookup_lore");
+        functionResponse.put("response", response);
+        Map<String, Object> toolResponse = new LinkedHashMap<>();
+        toolResponse.put("functionResponses", List.of(functionResponse));
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("toolResponse", toolResponse);
+        return jsonMapper.writeValueAsString(root);
+    }
+
+    private boolean sendUpstream(VoiceConnection connection, String payload, String kind) {
+        LiveUpstream upstream = connection.upstream;
+        if (upstream == null || connection.finalized.get()) {
+            return false;
+        }
+        try {
+            upstream.sendText(payload).get(SEND_WAIT_SECONDS, TimeUnit.SECONDS);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (ExecutionException | TimeoutException | RuntimeException ex) {
+            log.warn(
+                "Voice {} send failed sessionId={} error={}",
+                kind,
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+            if (!connection.finalized.get()) {
+                handleUpstreamFailure(connection);
+            }
+            return false;
+        }
+    }
+
+    private void recordLoreLedger(VoiceConnection connection, int latencyMs, String status) {
+        try {
+            ledger.recordVoiceLoreLookup(
+                connection.ownerId,
+                connection.sessionId,
+                liveModel,
+                PromptRegistry.LIVE_SCENE_V1,
+                latencyMs,
+                status,
+                connection.characterId
+            );
+        } catch (RuntimeException ex) {
+            log.warn(
+                "Voice lore ledger write failed sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+        }
+    }
+
+    private static int elapsedMillis(long startNanos) {
+        long millis = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+        return (int) Math.min(Integer.MAX_VALUE, millis);
+    }
+
     private void sendModeSwitch(VoiceConnection connection, VoiceMode mode) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "mode_switch");
@@ -617,6 +826,14 @@ class LiveVoiceGateway {
         JsonNode serverContent = message.get("serverContent");
         if (serverContent != null && serverContent.isObject()) {
             handleServerContent(connection, serverContent);
+        }
+        JsonNode toolCall = message.get("toolCall");
+        if (toolCall != null && toolCall.isObject()) {
+            handleToolCall(connection, toolCall);
+        }
+        JsonNode cancellation = message.get("toolCallCancellation");
+        if (cancellation != null && cancellation.isObject()) {
+            handleToolCallCancellation(connection, cancellation);
         }
     }
 
@@ -903,6 +1120,19 @@ class LiveVoiceGateway {
         COACH
     }
 
+    private static final class LoreCall {
+
+        private final String id;
+        private final String query;
+        private boolean cancelled;
+        private boolean responded;
+
+        private LoreCall(String id, String query) {
+            this.id = id;
+            this.query = query;
+        }
+    }
+
     private static final class VoiceConnection {
 
         private final WebSocketSession clientSession;
@@ -914,6 +1144,9 @@ class LiveVoiceGateway {
         private final Object sendLock = new Object();
         private final Object modeLock = new Object();
         private final Object transcriptLock = new Object();
+        private final Object loreLock = new Object();
+        private final ConcurrentHashMap<String, LoreCall> loreCalls = new ConcurrentHashMap<>();
+        private final LinkedHashMap<UUID, String> loreNotes = new LinkedHashMap<>();
         private final AtomicInteger promptTokens = new AtomicInteger();
         private final AtomicInteger responseTokens = new AtomicInteger();
         private final AtomicLong bytesSentUpstream = new AtomicLong();
@@ -1031,6 +1264,39 @@ class LiveVoiceGateway {
         /** Accumulated lookup_lore block for the live scene; populated by the tool handler. */
         private String currentLoreContext() {
             return loreContext;
+        }
+
+        /** Adds new lore notes (deduplicated by entryId) while keeping the block within budget. */
+        private void addLore(List<LoreSearchPort.Candidate> candidates) {
+            synchronized (loreLock) {
+                StringBuilder block = new StringBuilder(loreContext);
+                for (LoreSearchPort.Candidate candidate : candidates) {
+                    if (loreNotes.containsKey(candidate.entryId())) {
+                        continue;
+                    }
+                    String snippet = candidate.snippet() == null ? "" : candidate.snippet().strip();
+                    String note = snippet.isEmpty()
+                        ? "### Lore: " + candidate.title()
+                        : "### Lore: " + candidate.title() + "\n" + snippet;
+                    int separator = block.length() == 0 ? 0 : 2;
+                    int remaining = LORE_BLOCK_MAX_CHARS - block.length() - separator;
+                    if (remaining <= 0) {
+                        continue;
+                    }
+                    if (note.length() > remaining) {
+                        if (remaining == 1) {
+                            continue;
+                        }
+                        note = note.substring(0, remaining - 1) + "…";
+                    }
+                    if (separator > 0) {
+                        block.append("\n\n");
+                    }
+                    block.append(note);
+                    loreNotes.put(candidate.entryId(), note);
+                }
+                loreContext = block.toString();
+            }
         }
     }
 }
