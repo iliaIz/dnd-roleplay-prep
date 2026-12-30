@@ -6,7 +6,12 @@ import { expect, test } from '@playwright/test';
 
 function seedActiveChallenge(characterId: string, title: string, triggerCue: string) {
   const repoRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
-  const project = process.env.E2E_COMPOSE_PROJECT ?? 'dnd_role_play';
+  const defaultProject = path
+    .basename(repoRoot)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  const project =
+    process.env.E2E_COMPOSE_PROJECT ?? process.env.COMPOSE_PROJECT_NAME ?? defaultProject;
   const dbUser = process.env.POSTGRES_USER ?? 'dnd_prep';
   const dbName = process.env.POSTGRES_DB ?? 'dnd_prep';
   const quoteSql = (value: string) => value.replace(/'/g, "''");
