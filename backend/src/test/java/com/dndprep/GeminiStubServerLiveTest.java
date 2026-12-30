@@ -9,6 +9,8 @@ import com.dndprep.GeminiStubServer.LiveFrame;
 import com.dndprep.GeminiStubServer.LiveHandshake;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -38,6 +40,26 @@ class GeminiStubServerLiveTest {
 
     @AutoClose
     private final GeminiStubServer stub = new GeminiStubServer();
+
+    @Test
+    void servesRestGenerateContentOnTheLivePortSoOneBaseUrlCoversBothTransports() throws Exception {
+        stub.respondWithText("{\"reply\":\"ok\"}", 11, 7);
+        HttpRequest request = HttpRequest.newBuilder(
+                URI.create(stub.liveHttpBaseUrl() + "/v1beta/models/gemini-2.5-flash:generateContent"))
+            .header("Content-Type", "application/json")
+            .header("x-goog-api-key", KEY)
+            .POST(HttpRequest.BodyPublishers.ofString("{\"contents\":[]}"))
+            .build();
+        HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(response.body()).at("/candidates/0/content/parts/0/text").asString())
+            .isEqualTo("{\"reply\":\"ok\"}");
+        assertThat(stub.requestCount()).isOne();
+        assertThat(stub.requests().getFirst().path())
+            .isEqualTo("/v1beta/models/gemini-2.5-flash:generateContent");
+        assertThat(stub.liveHandshakeAttempts()).isEmpty();
+    }
 
     @Test
     void acceptsHandshakeWithApiKeyJournalsSetupAndSendsSetupComplete() throws Exception {
