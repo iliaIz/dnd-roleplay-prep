@@ -26,27 +26,54 @@ public abstract class AbstractHttpIntegrationTest extends AbstractIntegrationTes
         http = RestClient.create("http://127.0.0.1:" + port);
     }
 
+    protected int serverPort() {
+        return port;
+    }
+
     protected String fetchCsrfToken() {
-        var response = http.get().uri("/api/v1/auth/providers").retrieve().toBodilessEntity();
+        return fetchCsrfToken(null);
+    }
+
+    private String fetchCsrfToken(String clientIp) {
+        var request = http.get().uri("/api/v1/auth/providers");
+        if (clientIp != null) {
+            request = request.header("X-Forwarded-For", clientIp);
+        }
+        var response = request.retrieve().toBodilessEntity();
         return cookieValue(response.getHeaders(), "XSRF-TOKEN");
     }
 
+    /**
+     * The auth rate limiter keeps one bucket per client IP. Each distinct owner gets a unique
+     * synthetic forwarded IP so the full suite does not exhaust the shared 20/min auth bucket.
+     */
+    private static String syntheticClientIp(String username) {
+        int hash = username.hashCode();
+        return "198.51." + ((hash >> 8) & 0xFF) + "." + (hash & 0xFF);
+    }
+
     protected Session devLogin(String username) {
-        String csrf = fetchCsrfToken();
-        var response = jsonWithCsrf(csrf, HttpMethod.POST, "/api/v1/auth/dev-login")
+        String clientIp = syntheticClientIp(username);
+        String csrf = fetchCsrfToken(clientIp);
+        var response = jsonWithCsrf(csrf, clientIp, HttpMethod.POST, "/api/v1/auth/dev-login")
             .body(Map.of("username", username))
             .retrieve().toEntity(JsonNode.class);
         UUID userId = UUID.fromString(response.getBody().required("id").asString());
-        return new Session(userId, cookieValue(response.getHeaders(), "DNDPREP_SESSION"), csrf);
+        return new Session(userId, cookieValue(response.getHeaders(), "DNDPREP_SESSION"), csrf, clientIp);
     }
 
     protected RestClient.RequestBodySpec json(Session session, HttpMethod method, String path, Object... variables) {
-        return jsonWithCsrf(session.csrfToken(), method, path, variables)
+        return jsonWithCsrf(session.csrfToken(), session.clientIp(), method, path, variables)
             .cookie("DNDPREP_SESSION", session.sessionCookie());
     }
 
-    private RestClient.RequestBodySpec jsonWithCsrf(String csrf, HttpMethod method, String path, Object... variables) {
+    private RestClient.RequestBodySpec jsonWithCsrf(
+        String csrf, String clientIp, HttpMethod method, String path, Object... variables
+    ) {
         var request = http.method(method).uri(path, variables).cookie("XSRF-TOKEN", csrf);
+        if (clientIp != null) {
+            request = request.header("X-Forwarded-For", clientIp);
+        }
         if (!HttpMethod.GET.equals(method)) {
             request.header("X-XSRF-TOKEN", csrf).contentType(MediaType.APPLICATION_JSON);
         }
@@ -62,6 +89,6 @@ public abstract class AbstractHttpIntegrationTest extends AbstractIntegrationTes
             .orElseThrow(() -> new AssertionError("Missing cookie: " + name));
     }
 
-    protected record Session(UUID userId, String sessionCookie, String csrfToken) {
+    protected record Session(UUID userId, String sessionCookie, String csrfToken, String clientIp) {
     }
 }

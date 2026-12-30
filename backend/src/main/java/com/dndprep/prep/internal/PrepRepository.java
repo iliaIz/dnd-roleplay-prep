@@ -13,6 +13,7 @@ import com.dndprep.prep.NewChallenge;
 import com.dndprep.prep.PrepSession;
 import com.dndprep.prep.PrepSessionMode;
 import com.dndprep.prep.PrepSessionPage;
+import com.dndprep.prep.PrepSessionQuery;
 import com.dndprep.prep.PrepSessionStatus;
 import com.dndprep.prep.RoleplayChallenge;
 import com.dndprep.prep.RoleplayChallengePage;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.UUID;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -93,6 +95,22 @@ class PrepRepository {
             .where(sessionOwned(ownerId, campaignId, characterId, sessionId))
             .fetchOptional(PrepRepository::session)
             .orElseThrow(() -> new NoSuchElementException("Prep session not found"));
+    }
+
+    Optional<PrepSessionQuery.OwnedSession> findOwnedSession(UUID ownerId, UUID sessionId) {
+        return dsl.select(PREP_SESSIONS.asterisk(), CHARACTERS.CAMPAIGN_ID)
+            .from(PREP_SESSIONS)
+            .join(CHARACTERS).on(CHARACTERS.ID.eq(PREP_SESSIONS.CHARACTER_ID))
+            .join(CAMPAIGNS).on(CAMPAIGNS.ID.eq(CHARACTERS.CAMPAIGN_ID))
+            .where(PREP_SESSIONS.ID.eq(sessionId)
+                .and(PREP_SESSIONS.OWNER_ID.eq(ownerId))
+                .and(CHARACTERS.OWNER_ID.eq(ownerId))
+                .and(CAMPAIGNS.OWNER_ID.eq(ownerId)))
+            .fetchOptional()
+            .map(row -> new PrepSessionQuery.OwnedSession(
+                session(row.into(PREP_SESSIONS)),
+                row.get(CHARACTERS.CAMPAIGN_ID)
+            ));
     }
 
     PrepSession getSessionForUpdate(UUID ownerId, UUID campaignId, UUID characterId, UUID sessionId) {

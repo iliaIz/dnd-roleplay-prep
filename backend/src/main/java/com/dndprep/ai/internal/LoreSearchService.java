@@ -120,7 +120,29 @@ class LoreSearchService {
         return (int) Math.min(Integer.MAX_VALUE, millis);
     }
 
-    private static LoreSearchPage fuse(LoreSearchPort.Candidates candidates, int page, int size) {
+    /** One candidate after RRF fusion; shared by HTTP search and live lookup_lore. */
+    record RankedCandidate(
+        LoreSearchPort.Candidate candidate,
+        double score,
+        List<LoreSearchItem.MatchedBy> matchedBy
+    ) {
+        private LoreSearchItem toItem() {
+            LoreSearchPort.Candidate value = candidate;
+            return new LoreSearchItem(
+                value.entryId(),
+                value.title(),
+                value.entryType(),
+                value.tags(),
+                value.pinned(),
+                score,
+                matchedBy,
+                value.snippet()
+            );
+        }
+    }
+
+    /** Pure RRF (k = 60, equal weights) ranking of the candidate branches. */
+    static List<RankedCandidate> rankCandidates(LoreSearchPort.Candidates candidates) {
         Map<UUID, Fused> byEntryId = new HashMap<>();
         accumulate(byEntryId, candidates.fullText(), LoreSearchItem.MatchedBy.FTS);
         accumulate(byEntryId, candidates.trigram(), LoreSearchItem.MatchedBy.TRGM);
@@ -129,12 +151,16 @@ class LoreSearchService {
         List<Fused> ranked = new ArrayList<>(byEntryId.values());
         ranked.sort(Comparator.comparingDouble(Fused::score).reversed()
             .thenComparing(fused -> fused.candidate().entryId().toString()));
+        return ranked.stream().map(Fused::toRanked).toList();
+    }
 
+    private static LoreSearchPage fuse(LoreSearchPort.Candidates candidates, int page, int size) {
+        List<RankedCandidate> ranked = rankCandidates(candidates);
         int total = ranked.size();
         long fromLong = (long) page * size;
         int from = (int) Math.min(total, fromLong);
         int to = (int) Math.min(total, fromLong + size);
-        List<LoreSearchItem> items = ranked.subList(from, to).stream().map(Fused::toItem).toList();
+        List<LoreSearchItem> items = ranked.subList(from, to).stream().map(RankedCandidate::toItem).toList();
         return new LoreSearchPage(items, page, size, total);
     }
 
@@ -174,17 +200,8 @@ class LoreSearchService {
             return score;
         }
 
-        private LoreSearchItem toItem() {
-            return new LoreSearchItem(
-                candidate.entryId(),
-                candidate.title(),
-                candidate.entryType(),
-                candidate.tags(),
-                candidate.pinned(),
-                score,
-                List.copyOf(matchedBy),
-                candidate.snippet()
-            );
+        private RankedCandidate toRanked() {
+            return new RankedCandidate(candidate, score, List.copyOf(matchedBy));
         }
     }
 }

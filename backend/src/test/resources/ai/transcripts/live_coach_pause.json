@@ -1,0 +1,52 @@
+{
+  "name": "coach_pause",
+  "description": "Пауза коуча: на contextUpdate в режим COACH приходит совет режиссёра, на возврат в ACTOR — продолжение сцены.",
+  "steps": [
+    {
+      "trigger": "contextUpdate",
+      "send": [
+        {
+          "serverContent": {
+            "outputTranscription": {
+              "text": "Совет режиссёра: стражник колеблется — предложи ему взятку.",
+              "finished": true
+            }
+          }
+        },
+        {
+          "serverContent": {
+            "turnComplete": true
+          }
+        }
+      ]
+    },
+    {
+      "trigger": "contextUpdate",
+      "send": [
+        {
+          "serverContent": {
+            "outputTranscription": {
+              "text": "Возвращаемся в сцену.",
+              "finished": true
+            }
+          }
+        },
+        {
+          "serverContent": {
+            "turnComplete": true
+          }
+        }
+      ]
+    }
+  ],
+  "expectedTranscript": [
+    {
+      "role": "DIRECTOR",
+      "text": "Совет режиссёра: стражник колеблется — предложи ему взятку."
+    },
+    {
+      "role": "DIRECTOR",
+      "text": "Возвращаемся в сцену."
+    }
+  ]
+}

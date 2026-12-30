@@ -18,6 +18,7 @@ import { CharacterPage } from '@/features/characters/CharacterPage';
 import { CheatSheetPage } from '@/features/characters/CheatSheetPage';
 import { HomePage } from '@/features/home/HomePage';
 import { PrepPage } from '@/features/prep/PrepPage';
+import { VoicePage } from '@/features/voice/VoicePage';
 import { queryClient } from '@/lib/query-client';
 
 interface RouterContext {
@@ -115,6 +116,14 @@ const prepRoute = createRoute({
   component: PrepPage,
 });
 
+const voiceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/characters/$characterId/voice',
+  beforeLoad: requireUser,
+  validateSearch: characterSearch,
+  component: VoicePage,
+});
+
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
@@ -143,6 +152,7 @@ const routeTree = rootRoute.addChildren([
   characterRoute,
   cheatSheetRoute,
   prepRoute,
+  voiceRoute,
 ]);
 
 export const router = createRouter({

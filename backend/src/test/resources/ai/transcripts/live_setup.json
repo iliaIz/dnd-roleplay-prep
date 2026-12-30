@@ -1,0 +1,32 @@
+{
+  "name": "setup",
+  "description": "Базовый сценарий Gemini Live: handshake, setup (AUDIO, транскрипции, lookup_lore, sessionResumption) и setupComplete.",
+  "steps": [],
+  "expectedSetup": {
+    "model": "gemini-3.8-live",
+    "responseModalities": [
+      "AUDIO"
+    ],
+    "inputAudioTranscription": true,
+    "outputAudioTranscription": true,
+    "tool": {
+      "name": "lookup_lore",
+      "behavior": "NON_BLOCKING",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "query": {
+            "type": "STRING"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    "sessionResumption": {
+      "resumable": true
+    }
+  },
+  "expectedTranscript": []
+}

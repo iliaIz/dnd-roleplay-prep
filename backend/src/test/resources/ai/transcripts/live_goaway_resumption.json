@@ -1,0 +1,69 @@
+{
+  "name": "goaway_resumption",
+  "description": "sessionResumptionUpdate с handle и goAway(timeLeft) на первом соединении; после переподключения с handle приходит продолжение сцены.",
+  "steps": [
+    {
+      "trigger": "setup",
+      "send": [
+        {
+          "sessionResumptionUpdate": {
+            "newHandle": "handle-live-1",
+            "handle": "handle-live-1",
+            "resumable": true
+          }
+        },
+        {
+          "goAway": {
+            "timeLeft": "5s"
+          }
+        }
+      ]
+    },
+    {
+      "trigger": "setup",
+      "send": [
+        {
+          "sessionResumptionUpdate": {
+            "newHandle": "handle-live-1",
+            "handle": "handle-live-1",
+            "resumable": true
+          }
+        },
+        {
+          "serverContent": {
+            "outputTranscription": {
+              "text": "Продолжаем сцену.",
+              "finished": true
+            }
+          }
+        },
+        {
+          "serverContent": {
+            "turnComplete": true
+          }
+        },
+        {
+          "usageMetadata": {
+            "promptTokenCount": 200,
+            "responseTokenCount": 18,
+            "totalTokenCount": 218
+          }
+        }
+      ]
+    }
+  ],
+  "expectedResumption": {
+    "handle": "handle-live-1",
+    "resumable": true
+  },
+  "expectedGoAway": {
+    "timeLeft": "5s"
+  },
+  "expectedMinConnections": 2,
+  "expectedTranscript": [
+    {
+      "role": "DIRECTOR",
+      "text": "Продолжаем сцену."
+    }
+  ]
+}

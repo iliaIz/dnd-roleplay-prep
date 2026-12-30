@@ -14,19 +14,19 @@ const prepModes = [
     icon: MessageSquareText,
     title: 'Блиц-настройка',
     description: 'Короткие вопросы режиссёра и ответы строго от лица персонажа.',
-    soon: false,
+    target: 'prep' as const,
   },
   {
     icon: Compass,
     title: 'Этюд / Дилемма',
     description: 'Голосовая сцена с NPC, которая бьёт в слабости и принципы героя.',
-    soon: true,
+    target: 'voice' as const,
   },
   {
     icon: Target,
     title: 'Задачки на отыгрыш',
     description: 'Микро-цели на ближайшую сессию за столом.',
-    soon: false,
+    target: 'prep' as const,
   },
 ];
 
@@ -82,8 +82,8 @@ export function HomePage() {
           С возвращением, {user.displayName}
         </h1>
         <p className="max-w-2xl text-sm text-[var(--ink-muted)]">
-          Кампании, лор, персонажи, блиц-настройка, задачки и разбор сцены уже доступны. Голосовые
-          режимы появятся на следующем этапе.
+          Кампании, лор, персонажи, блиц-настройка, голосовые этюды, задачки и разбор сцены уже
+          доступны.
         </p>
       </section>
 
@@ -126,11 +126,11 @@ export function HomePage() {
         </h2>
         <ul className="grid gap-4 sm:grid-cols-2">
           {prepModes.map((mode) => {
-            const status = mode.soon
-              ? 'Скоро'
-              : lastCharacter
-                ? 'Открыть подготовку'
-                : 'Выбрать персонажа';
+            const status = lastCharacter
+              ? mode.target === 'voice'
+                ? 'Открыть голосовую сцену'
+                : 'Открыть подготовку'
+              : 'Выбрать персонажа';
             const card = (
               <Card className="h-full space-y-2 hover:border-[var(--accent-brand)]">
                 <div className="flex items-center gap-2">
@@ -143,11 +143,13 @@ export function HomePage() {
             );
             return (
               <li key={mode.title}>
-                {mode.soon ? (
-                  card
-                ) : lastCharacter ? (
+                {lastCharacter ? (
                   <Link
-                    to="/characters/$characterId/prep"
+                    to={
+                      mode.target === 'voice'
+                        ? '/characters/$characterId/voice'
+                        : '/characters/$characterId/prep'
+                    }
                     params={{ characterId: lastCharacter.characterId }}
                     search={{ campaignId: lastCharacter.campaignId }}
                     className="block h-full rounded-xl"

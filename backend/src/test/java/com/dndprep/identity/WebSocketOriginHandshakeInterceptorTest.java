@@ -1,4 +1,4 @@
-package com.dndprep.identity.internal;
+package com.dndprep.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
