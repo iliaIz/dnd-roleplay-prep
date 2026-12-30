@@ -157,6 +157,10 @@ class LiveVoiceGateway {
             return;
         }
         String type = typeNode.asString();
+        if ("end_scene".equals(type)) {
+            endScene(connection);
+            return;
+        }
         log.warn("Ignoring unknown voice control event sessionId={} type={}", connection.sessionId, type);
     }
 
@@ -316,6 +320,65 @@ class LiveVoiceGateway {
                 connection.sessionId,
                 ex.getClass().getSimpleName()
             );
+        } finally {
+            cleanup(connection);
+        }
+    }
+
+    private void endScene(VoiceConnection connection) {
+        if (!connection.finalized.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            stopUpstream(connection, true);
+            List<TranscriptTurnInput> turns = connection.transcriptSnapshot();
+            boolean skippedAnalysis = turns.isEmpty();
+            PrepSessionStatus emptyStatus = connection.targetStatusOnClose();
+            int latencyMs = connection.latencyMillis();
+            int inputTokens = connection.promptTokens.get();
+            int outputTokens = connection.responseTokens.get();
+            int resumptions = connection.resumptions;
+            BigDecimal audioSeconds = audioSeconds(connection.bytesSentUpstream.get());
+            transactions.executeWithoutResult(status -> {
+                prep.finishVoiceScene(
+                    connection.ownerId,
+                    connection.campaignId,
+                    connection.characterId,
+                    connection.sessionId,
+                    turns,
+                    emptyStatus
+                );
+                ledger.recordLiveScene(
+                    connection.ownerId,
+                    connection.sessionId,
+                    liveModel,
+                    PromptRegistry.LIVE_SCENE_V1,
+                    inputTokens,
+                    outputTokens,
+                    audioSeconds,
+                    latencyMs,
+                    "SUCCESS",
+                    connection.characterId,
+                    resumptions,
+                    skippedAnalysis
+                );
+            });
+            closeClient(connection, CloseStatus.NORMAL.getCode(), "scene ended");
+            log.info(
+                "Voice scene ended sessionId={} skippedAnalysis={} inputTokens={} outputTokens={} audioSeconds={}",
+                connection.sessionId,
+                skippedAnalysis,
+                inputTokens,
+                outputTokens,
+                audioSeconds
+            );
+        } catch (RuntimeException ex) {
+            log.error(
+                "Failed to end voice scene sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+            closeClient(connection, CLOSE_INTERNAL_ERROR, "end scene failed");
         } finally {
             cleanup(connection);
         }

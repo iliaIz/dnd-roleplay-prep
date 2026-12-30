@@ -148,6 +148,57 @@ class PrepService implements PrepSessionQuery, PrepSessionCommand, RoleplayChall
 
     @Override
     @Transactional
+    public PrepSession finishVoiceScene(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus emptyStatus
+    ) {
+        if (emptyStatus != PrepSessionStatus.ACTIVE && emptyStatus != PrepSessionStatus.PAUSED) {
+            throw new IllegalArgumentException("Voice scene end requires ACTIVE or PAUSED empty status");
+        }
+        PrepSession session = repository.getSessionForUpdate(ownerId, campaignId, characterId, sessionId);
+        if (session.mode() != PrepSessionMode.LIVE_SCENE
+            || !VOICE_LIVE_SCENE_PROMPT_VERSION.equals(session.promptVersion())
+            || session.status() != PrepSessionStatus.ACTIVE) {
+            throw new IllegalArgumentException("Voice scene end requires an ACTIVE voice session");
+        }
+        Transcript transcript = voiceTranscript(turns);
+        if (transcript.turns().isEmpty()) {
+            return repository.updateTranscript(
+                sessionId,
+                transcript,
+                emptyStatus,
+                null,
+                session.sessionAnchors(),
+                null,
+                null
+            );
+        }
+        PrepSession analyzing = repository.updateTranscript(
+            sessionId,
+            transcript,
+            PrepSessionStatus.ANALYZING,
+            null,
+            session.sessionAnchors(),
+            null,
+            null
+        );
+        events.publishEvent(new PrepSessionAnalysisRequested(
+            1,
+            session.id(),
+            characterId,
+            campaignId,
+            ownerId,
+            Instant.now()
+        ));
+        return analyzing;
+    }
+
+    @Override
+    @Transactional
     public PrepSession replaceTranscript(
         UUID ownerId,
         UUID campaignId,

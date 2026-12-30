@@ -24,6 +24,15 @@ public interface PrepSessionCommand {
         UUID ownerId, UUID campaignId, UUID characterId, UUID sessionId, List<TranscriptTurnInput> turns
     );
 
+    PrepSession finishVoiceScene(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus emptyStatus
+    );
+
     PrepSession markAnalyzing(UUID ownerId, UUID campaignId, UUID characterId, UUID sessionId);
 
     PrepSession createBlitzSession(
