@@ -9,8 +9,28 @@ public interface PrepSessionCommand {
         UUID ownerId, UUID campaignId, UUID characterId, List<TranscriptTurnInput> turns
     );
 
+    PrepSession createVoiceScene(UUID ownerId, UUID campaignId, UUID characterId);
+
+    PrepSession saveVoiceSceneTranscript(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus status
+    );
+
     PrepSession replaceTranscript(
         UUID ownerId, UUID campaignId, UUID characterId, UUID sessionId, List<TranscriptTurnInput> turns
+    );
+
+    PrepSession finishVoiceScene(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus emptyStatus
     );
 
     PrepSession markAnalyzing(UUID ownerId, UUID campaignId, UUID characterId, UUID sessionId);

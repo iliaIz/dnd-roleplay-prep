@@ -16,6 +16,7 @@ class AiUsageLedgerRepository {
     static final String OPERATION_BLITZ = "BLITZ";
     static final String OPERATION_CHALLENGES = "CHALLENGES";
     static final String OPERATION_POST_SCENE_ANALYSIS = "POST_SCENE_ANALYSIS";
+    static final String OPERATION_LIVE_SCENE = "LIVE_SCENE";
 
     private static final AiUsageLedger LEDGER = AiUsageLedger.AI_USAGE_LEDGER;
     private static final String OPERATION_EMBEDDING = "EMBEDDING";
@@ -69,6 +70,45 @@ class AiUsageLedgerRepository {
         insert.execute();
     }
 
+    void recordLiveScene(
+        UUID userId,
+        UUID prepSessionId,
+        String model,
+        String promptVersion,
+        int inputTokens,
+        int outputTokens,
+        BigDecimal audioSeconds,
+        int latencyMs,
+        String status,
+        UUID characterId,
+        int resumptions,
+        boolean skippedAnalysis
+    ) {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("schema_version", 1);
+        metadata.put("character_id", characterId.toString());
+        metadata.put("resumptions", Math.max(0, resumptions));
+        metadata.put("skipped_analysis", skippedAnalysis);
+
+        BigDecimal audio = audioSeconds == null || audioSeconds.signum() < 0
+            ? BigDecimal.ZERO
+            : audioSeconds;
+        dsl.insertInto(LEDGER)
+            .set(LEDGER.ID, UUID.randomUUID())
+            .set(LEDGER.USER_ID, userId)
+            .set(LEDGER.PREP_SESSION_ID, prepSessionId)
+            .set(LEDGER.OPERATION_TYPE, OPERATION_LIVE_SCENE)
+            .set(LEDGER.MODEL, model)
+            .set(LEDGER.PROMPT_VERSION, promptVersion)
+            .set(LEDGER.INPUT_TOKENS, Math.max(0, inputTokens))
+            .set(LEDGER.OUTPUT_TOKENS, Math.max(0, outputTokens))
+            .set(LEDGER.AUDIO_SECONDS, audio)
+            .set(LEDGER.LATENCY_MS, Math.max(0, latencyMs))
+            .set(LEDGER.STATUS, status)
+            .set(LEDGER.METADATA, JSONB.valueOf(jsonMapper.writeValueAsString(metadata)))
+            .execute();
+    }
+
     void recordEmbedding(
         UUID userId,
         String model,
@@ -94,6 +134,35 @@ class AiUsageLedgerRepository {
             .set(LEDGER.MODEL, model)
             .set(LEDGER.PROMPT_VERSION, promptVersion)
             .set(LEDGER.INPUT_TOKENS, Math.max(0, inputTokens))
+            .set(LEDGER.OUTPUT_TOKENS, 0)
+            .set(LEDGER.AUDIO_SECONDS, BigDecimal.ZERO)
+            .set(LEDGER.LATENCY_MS, Math.max(0, latencyMs))
+            .set(LEDGER.STATUS, status)
+            .set(LEDGER.METADATA, JSONB.valueOf(jsonMapper.writeValueAsString(metadata)))
+            .execute();
+    }
+
+    void recordVoiceLoreLookup(
+        UUID userId,
+        UUID prepSessionId,
+        String model,
+        String promptVersion,
+        int latencyMs,
+        String status,
+        UUID characterId
+    ) {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("schema_version", 1);
+        metadata.put("character_id", characterId.toString());
+
+        dsl.insertInto(LEDGER)
+            .set(LEDGER.ID, UUID.randomUUID())
+            .set(LEDGER.USER_ID, userId)
+            .set(LEDGER.PREP_SESSION_ID, prepSessionId)
+            .set(LEDGER.OPERATION_TYPE, OPERATION_LORE_LOOKUP)
+            .set(LEDGER.MODEL, model)
+            .set(LEDGER.PROMPT_VERSION, promptVersion)
+            .set(LEDGER.INPUT_TOKENS, 0)
             .set(LEDGER.OUTPUT_TOKENS, 0)
             .set(LEDGER.AUDIO_SECONDS, BigDecimal.ZERO)
             .set(LEDGER.LATENCY_MS, Math.max(0, latencyMs))

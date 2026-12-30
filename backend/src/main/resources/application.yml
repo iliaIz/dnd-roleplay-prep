@@ -80,6 +80,7 @@ app:
     base-url: ${GEMINI_BASE_URL:}
   ai:
     text-model: ${GEMINI_TEXT_MODEL:gemini-2.5-flash}
+    live-model: ${GEMINI_LIVE_MODEL:gemini-3.8-live}
     embedding-retry:
       enabled: ${APP_EMBEDDING_RETRY_ENABLED:true}
       interval: ${APP_EMBEDDING_RETRY_INTERVAL:PT15S}

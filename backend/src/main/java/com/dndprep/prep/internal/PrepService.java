@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -35,6 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 class PrepService implements PrepSessionQuery, PrepSessionCommand, RoleplayChallengeQuery {
 
     static final String LIVE_SCENE_PROMPT_VERSION = "post_scene_director_v1";
+    static final String VOICE_LIVE_SCENE_PROMPT_VERSION = "live_scene_v1";
 
     private final PrepRepository repository;
     private final AnalysisAvailability availability;
@@ -63,6 +65,12 @@ class PrepService implements PrepSessionQuery, PrepSessionCommand, RoleplayChall
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Optional<PrepSessionQuery.OwnedSession> findOwnedSession(UUID ownerId, UUID sessionId) {
+        return repository.findOwnedSession(ownerId, sessionId);
+    }
+
+    @Override
     @Transactional
     public PrepSession createLiveScene(
         UUID ownerId,
@@ -84,6 +92,109 @@ class PrepService implements PrepSessionQuery, PrepSessionCommand, RoleplayChall
             SessionAnchors.empty(),
             null
         );
+    }
+
+    @Override
+    @Transactional
+    public PrepSession createVoiceScene(UUID ownerId, UUID campaignId, UUID characterId) {
+        repository.requireCharacter(ownerId, campaignId, characterId);
+        if (!availability.isAvailable()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI is not available");
+        }
+        return repository.insertSession(
+            ownerId,
+            campaignId,
+            characterId,
+            PrepSessionMode.LIVE_SCENE,
+            PrepSessionStatus.ACTIVE,
+            VOICE_LIVE_SCENE_PROMPT_VERSION,
+            List.of(),
+            Transcript.empty(),
+            null,
+            SessionAnchors.empty(),
+            null
+        );
+    }
+
+    @Override
+    @Transactional
+    public PrepSession saveVoiceSceneTranscript(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus status
+    ) {
+        if (status != PrepSessionStatus.ACTIVE && status != PrepSessionStatus.PAUSED) {
+            throw new IllegalArgumentException("Voice transcript requires ACTIVE or PAUSED status");
+        }
+        PrepSession session = repository.getSessionForUpdate(ownerId, campaignId, characterId, sessionId);
+        if (session.mode() != PrepSessionMode.LIVE_SCENE
+            || !VOICE_LIVE_SCENE_PROMPT_VERSION.equals(session.promptVersion())
+            || session.status() != PrepSessionStatus.ACTIVE) {
+            throw new IllegalArgumentException("Voice transcript requires an ACTIVE voice session");
+        }
+        return repository.updateTranscript(
+            sessionId,
+            voiceTranscript(turns),
+            status,
+            null,
+            session.sessionAnchors(),
+            null,
+            null
+        );
+    }
+
+    @Override
+    @Transactional
+    public PrepSession finishVoiceScene(
+        UUID ownerId,
+        UUID campaignId,
+        UUID characterId,
+        UUID sessionId,
+        List<TranscriptTurnInput> turns,
+        PrepSessionStatus emptyStatus
+    ) {
+        if (emptyStatus != PrepSessionStatus.ACTIVE && emptyStatus != PrepSessionStatus.PAUSED) {
+            throw new IllegalArgumentException("Voice scene end requires ACTIVE or PAUSED empty status");
+        }
+        PrepSession session = repository.getSessionForUpdate(ownerId, campaignId, characterId, sessionId);
+        if (session.mode() != PrepSessionMode.LIVE_SCENE
+            || !VOICE_LIVE_SCENE_PROMPT_VERSION.equals(session.promptVersion())
+            || session.status() != PrepSessionStatus.ACTIVE) {
+            throw new IllegalArgumentException("Voice scene end requires an ACTIVE voice session");
+        }
+        Transcript transcript = voiceTranscript(turns);
+        if (transcript.turns().isEmpty()) {
+            return repository.updateTranscript(
+                sessionId,
+                transcript,
+                emptyStatus,
+                null,
+                session.sessionAnchors(),
+                null,
+                null
+            );
+        }
+        PrepSession analyzing = repository.updateTranscript(
+            sessionId,
+            transcript,
+            PrepSessionStatus.ANALYZING,
+            null,
+            session.sessionAnchors(),
+            null,
+            null
+        );
+        events.publishEvent(new PrepSessionAnalysisRequested(
+            1,
+            session.id(),
+            characterId,
+            campaignId,
+            ownerId,
+            Instant.now()
+        ));
+        return analyzing;
     }
 
     @Override
@@ -300,6 +411,24 @@ class PrepService implements PrepSessionQuery, PrepSessionCommand, RoleplayChall
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<RoleplayChallenge> activeByCharacter(UUID ownerId, UUID campaignId, UUID characterId) {
         return repository.activeChallenges(ownerId, campaignId, characterId);
+    }
+
+    private static Transcript voiceTranscript(List<TranscriptTurnInput> turns) {
+        if (turns == null || turns.isEmpty()) {
+            return Transcript.empty();
+        }
+        if (turns.size() > 200) {
+            throw new IllegalArgumentException("Transcript must contain 1 to 200 turns");
+        }
+        OffsetDateTime now = PrepRepository.now();
+        List<TranscriptTurn> stored = new ArrayList<>(turns.size());
+        for (TranscriptTurnInput turn : turns) {
+            if (turn == null || turn.role() == null || turn.content() == null || turn.content().isBlank()) {
+                throw new IllegalArgumentException("Transcript turn is invalid");
+            }
+            stored.add(new TranscriptTurn(turn.role(), turn.content(), now));
+        }
+        return new Transcript(1, List.copyOf(stored));
     }
 
     private static Transcript transcript(List<TranscriptTurnInput> turns) {

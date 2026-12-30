@@ -334,7 +334,7 @@ export function TranscriptAnalysisSection({
   );
 }
 
-function FeedbackView({ feedback }: { feedback: CoachFeedback }) {
+export function FeedbackView({ feedback }: { feedback: CoachFeedback }) {
   return (
     <div className="space-y-5">
       <section aria-labelledby="feedback-hits-heading" className="space-y-2">

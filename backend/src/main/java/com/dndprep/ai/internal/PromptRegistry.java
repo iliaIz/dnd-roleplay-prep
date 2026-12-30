@@ -14,10 +14,14 @@ public class PromptRegistry {
     public static final String BLITZ = "blitz";
     public static final String CHALLENGES = "challenges";
     public static final String POST_SCENE_DIRECTOR = "post_scene_director";
+    public static final String LIVE_SCENE = "live_scene";
+    public static final String COACH_PAUSE = "coach_pause";
 
     public static final String BLITZ_V1 = "blitz_v1";
     public static final String CHALLENGES_V1 = "challenges_v1";
     public static final String POST_SCENE_DIRECTOR_V1 = "post_scene_director_v1";
+    public static final String LIVE_SCENE_V1 = "live_scene_v1";
+    public static final String COACH_PAUSE_V1 = "coach_pause_v1";
 
     private final Map<String, PromptArtifact> artifacts;
 
@@ -26,6 +30,8 @@ public class PromptRegistry {
         register(loaded, BLITZ, BLITZ_V1);
         register(loaded, CHALLENGES, CHALLENGES_V1);
         register(loaded, POST_SCENE_DIRECTOR, POST_SCENE_DIRECTOR_V1);
+        register(loaded, LIVE_SCENE, LIVE_SCENE_V1);
+        register(loaded, COACH_PAUSE, COACH_PAUSE_V1);
         this.artifacts = Map.copyOf(loaded);
     }
 

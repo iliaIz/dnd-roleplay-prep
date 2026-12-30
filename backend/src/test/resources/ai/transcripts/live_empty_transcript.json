@@ -1,0 +1,24 @@
+{
+  "name": "empty_transcript",
+  "description": "Пустой транскрипт: только аудио/подтверждения без inputTranscription и outputTranscription.",
+  "steps": [
+    {
+      "trigger": "realtimeInput",
+      "send": [
+        {
+          "serverContent": {
+            "turnComplete": true
+          }
+        },
+        {
+          "usageMetadata": {
+            "promptTokenCount": 60,
+            "responseTokenCount": 0,
+            "totalTokenCount": 60
+          }
+        }
+      ]
+    }
+  ],
+  "expectedTranscript": []
+}

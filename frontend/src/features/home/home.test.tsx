@@ -85,7 +85,7 @@ afterEach(() => {
 });
 
 describe('Home page', () => {
-  it('links blitz and challenges to /campaigns without a last character and keeps only the voice mode as "Скоро"', async () => {
+  it('links all prep modes to /campaigns without a last character and has no "Скоро" badge', async () => {
     openPage('/');
 
     expect(await screen.findByRole('heading', { name: 'С возвращением, Игрок' })).toBeVisible();
@@ -93,12 +93,10 @@ describe('Home page', () => {
       'href',
       '/campaigns',
     );
-    expect(screen.getAllByText('Скоро')).toHaveLength(1);
-    const comingSoon = screen
-      .getByRole('heading', { name: 'Этюд / Дилемма' })
-      .closest('li') as HTMLElement;
-    expect(within(comingSoon).getByText('Скоро')).toBeVisible();
-    for (const title of ['Блиц-настройка', 'Задачки на отыгрыш']) {
+    expect(screen.queryByText('Скоро')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Голосовые режимы появятся/)).not.toBeInTheDocument();
+    expect(screen.getByText(/голосовые этюды/)).toBeVisible();
+    for (const title of ['Блиц-настройка', 'Этюд / Дилемма', 'Задачки на отыгрыш']) {
       const item = screen.getByRole('heading', { name: title }).closest('li') as HTMLElement;
       expect(item).not.toBeNull();
       expect(within(item).queryByText('Скоро')).not.toBeInTheDocument();
@@ -107,7 +105,7 @@ describe('Home page', () => {
     }
   });
 
-  it('links blitz and challenges to the last character prep page', async () => {
+  it('links blitz and challenges to prep and the voice mode to the voice page for the last character', async () => {
     window.localStorage.setItem(
       LAST_CHARACTER_STORAGE_KEY,
       JSON.stringify({ campaignId, characterId }),
@@ -121,7 +119,15 @@ describe('Home page', () => {
       expect(within(item).getByText('Открыть подготовку')).toBeVisible();
       expect(within(item).getByRole('link')).toHaveAttribute('href', expectedHref);
     }
-    expect(screen.getAllByText('Скоро')).toHaveLength(1);
+    const voiceItem = screen
+      .getByRole('heading', { name: 'Этюд / Дилемма' })
+      .closest('li') as HTMLElement;
+    expect(within(voiceItem).getByText('Открыть голосовую сцену')).toBeVisible();
+    expect(within(voiceItem).getByRole('link')).toHaveAttribute(
+      'href',
+      `/characters/${characterId}/voice?campaignId=${campaignId}`,
+    );
+    expect(screen.queryByText('Скоро')).not.toBeInTheDocument();
   });
 
   it('falls back to /campaigns when the stored last character is malformed', async () => {
