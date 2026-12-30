@@ -57,6 +57,8 @@ class LiveVoiceGateway {
     private static final long SEND_WAIT_SECONDS = 10L;
     private static final int LORE_RESULT_LIMIT = 3;
     private static final int LORE_BLOCK_MAX_CHARS = 1200;
+    private static final int MAX_RECONNECT_ATTEMPTS = 3;
+    private static final long[] RECONNECT_BACKOFF_MS = {250L, 500L, 1000L};
     private static final String ABSENCE_TEXT = "Сведений не найдено.";
 
     private final GeminiLiveTransport transport;
@@ -128,11 +130,16 @@ class LiveVoiceGateway {
             String instruction = contextAssembler
                 .assemble(ownerId, campaignId, characterId, prompts.text(PromptRegistry.LIVE_SCENE_V1))
                 .text();
-            LiveUpstream upstream = transport.open(
-                new LiveConnectRequest(liveModel, instruction, null),
-                new UpstreamListener(connection)
-            );
-            connection.attachUpstream(upstream);
+            UpstreamListener listener = new UpstreamListener(connection);
+            synchronized (connection.connectLock) {
+                connection.listener = listener;
+                LiveUpstream upstream = transport.open(
+                    new LiveConnectRequest(liveModel, instruction, null),
+                    listener
+                );
+                listener.upstream = upstream;
+                connection.upstream = upstream;
+            }
             if (!connection.finalized.get()) {
                 startPumps(connection);
             }
@@ -233,10 +240,6 @@ class LiveVoiceGateway {
             if (entry == null || connection.finalized.get()) {
                 return;
             }
-            LiveUpstream upstream = connection.upstream;
-            if (upstream == null) {
-                return;
-            }
             String payload;
             if (entry.isAudio()) {
                 try {
@@ -248,31 +251,66 @@ class LiveVoiceGateway {
             } else {
                 payload = entry.control();
             }
-            boolean counted = entry.isAudio();
-            if (counted) {
-                // Count before the write completes so a concurrent finalize never misses a frame
-                // the upstream peer has already observed.
-                connection.bytesSentUpstream.addAndGet(entry.audio().length);
-            }
-            try {
-                upstream.sendText(payload).get(SEND_WAIT_SECONDS, TimeUnit.SECONDS);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (ExecutionException | TimeoutException | RuntimeException ex) {
-                if (!connection.finalized.get()) {
-                    if (counted) {
-                        connection.bytesSentUpstream.addAndGet(-entry.audio().length);
+            boolean audio = entry.isAudio();
+            int audioBytes = audio ? entry.audio().length : 0;
+            while (!connection.finalized.get()) {
+                LiveUpstream upstream = awaitUpstream(connection);
+                if (upstream == null) {
+                    return;
+                }
+                if (audio) {
+                    // Count before the write completes so a concurrent finalize never misses a frame
+                    // the upstream peer has already observed.
+                    connection.bytesSentUpstream.addAndGet(audioBytes);
+                }
+                try {
+                    upstream.sendText(payload).get(SEND_WAIT_SECONDS, TimeUnit.SECONDS);
+                    break;
+                } catch (InterruptedException ex) {
+                    if (audio) {
+                        connection.bytesSentUpstream.addAndGet(-audioBytes);
+                    }
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (ExecutionException | TimeoutException | RuntimeException ex) {
+                    if (audio) {
+                        connection.bytesSentUpstream.addAndGet(-audioBytes);
+                    }
+                    if (connection.finalized.get()) {
+                        return;
                     }
                     log.warn(
                         "Voice upstream send failed sessionId={} error={}",
                         connection.sessionId,
                         ex.getClass().getSimpleName()
                     );
-                    handleUpstreamFailure(connection);
+                    boolean active = handleActiveUpstreamBroken(connection, upstream);
+                    if (!active) {
+                        // The socket was replaced between reading the reference and sending;
+                        // retry on the current upstream.
+                        continue;
+                    }
+                    if (audio) {
+                        // Drop the failed audio frame; later frames wait for the new upstream.
+                        break;
+                    }
+                    // Control events are never dropped: retry once an upstream is available.
                 }
-                return;
             }
+        }
+    }
+
+    private @Nullable LiveUpstream awaitUpstream(VoiceConnection connection) {
+        synchronized (connection.connectLock) {
+            while (!connection.finalized.get() && connection.upstream == null) {
+                try {
+                    connection.connectLock.wait(50L);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            return connection.finalized.get() ? null : connection.upstream;
         }
     }
 
@@ -362,7 +400,6 @@ class LiveVoiceGateway {
             payload = contextUpdateJson(instruction);
         } catch (RuntimeException ex) {
             log.warn("Failed to serialize voice contextUpdate sessionId={}", connection.sessionId);
-            handleUpstreamFailure(connection);
             return;
         }
         long seq = connection.modeRequestSeq.incrementAndGet();
@@ -375,7 +412,7 @@ class LiveVoiceGateway {
                 connection.sessionId,
                 ex.getClass().getSimpleName()
             );
-            handleUpstreamFailure(connection);
+            handleActiveUpstreamBroken(connection, upstream);
             return;
         }
         send.whenComplete((ignored, error) -> {
@@ -386,7 +423,7 @@ class LiveVoiceGateway {
                         connection.sessionId,
                         error.getClass().getSimpleName()
                     );
-                    handleUpstreamFailure(connection);
+                    handleActiveUpstreamBroken(connection, upstream);
                 }
                 return;
             }
@@ -421,6 +458,324 @@ class LiveVoiceGateway {
             return base;
         }
         return base + "\n\n" + lore;
+    }
+
+    private static String statusForMode(VoiceMode mode) {
+        return mode == VoiceMode.COACH ? "coach" : "live";
+    }
+
+    private void handleResumptionUpdate(VoiceConnection connection, JsonNode update) {
+        String handle = null;
+        JsonNode newHandle = update.get("newHandle");
+        if (newHandle != null && newHandle.isString() && !newHandle.asString().isBlank()) {
+            handle = newHandle.asString();
+        }
+        if (handle == null) {
+            JsonNode current = update.get("handle");
+            if (current != null && current.isString() && !current.asString().isBlank()) {
+                handle = current.asString();
+            }
+        }
+        boolean resumable = flag(update, "resumable");
+        synchronized (connection.connectLock) {
+            if (handle != null) {
+                connection.resumeHandle = handle;
+            }
+            connection.resumable = resumable;
+        }
+    }
+
+    /** Proactively opens a replacement upstream (with handle when resumable) without disturbing the active one. */
+    private void handleGoAway(VoiceConnection connection) {
+        if (connection.finalized.get()) {
+            return;
+        }
+        synchronized (connection.connectLock) {
+            if (connection.finalized.get()
+                || !connection.setupCompleteSeen
+                || connection.recovering
+                || connection.pendingListener != null) {
+                return;
+            }
+            try {
+                openCandidateLocked(connection);
+                log.info("Voice upstream proactive reconnect started sessionId={}", connection.sessionId);
+            } catch (RuntimeException ex) {
+                log.warn(
+                    "Voice proactive reconnect failed to start sessionId={} error={}",
+                    connection.sessionId,
+                    ex.getClass().getSimpleName()
+                );
+            }
+        }
+    }
+
+    /** Assumes {@code connection.connectLock} is held so early callbacks block until the candidate is recorded. */
+    private void openCandidateLocked(VoiceConnection connection) {
+        String handle = reconnectHandleLocked(connection);
+        LiveConnectRequest request = new LiveConnectRequest(
+            liveModel,
+            systemInstruction(connection, connection.mode),
+            handle
+        );
+        UpstreamListener candidate = new UpstreamListener(connection);
+        connection.pendingListener = candidate;
+        try {
+            LiveUpstream upstream = transport.open(request, candidate);
+            candidate.upstream = upstream;
+            connection.pendingUpstream = upstream;
+        } catch (RuntimeException ex) {
+            connection.pendingListener = null;
+            connection.pendingUpstream = null;
+            throw ex;
+        }
+    }
+
+    private static @Nullable String reconnectHandleLocked(VoiceConnection connection) {
+        if (!connection.resumable) {
+            return null;
+        }
+        String handle = connection.resumeHandle;
+        return handle == null || handle.isBlank() ? null : handle;
+    }
+
+    private void onUpstreamText(UpstreamListener source, String text) {
+        VoiceConnection connection = source.connection;
+        boolean dispatch = false;
+        boolean committed = false;
+        LiveUpstream oldUpstream = null;
+        List<String> deferred = List.of();
+        synchronized (connection.connectLock) {
+            if (connection.finalized.get()) {
+                return;
+            }
+            if (source == connection.listener) {
+                dispatch = true;
+            } else if (source == connection.pendingListener) {
+                if (!isSetupCompleteMessage(text)) {
+                    source.deferred.add(text);
+                    return;
+                }
+                deferred = new ArrayList<>(source.deferred);
+                source.deferred.clear();
+                oldUpstream = connection.upstream;
+                connection.upstream = connection.pendingUpstream;
+                connection.listener = source;
+                connection.pendingUpstream = null;
+                connection.pendingListener = null;
+                connection.recovering = false;
+                connection.recoveryToken++;
+                connection.reconnectAttempt = 0;
+                connection.resumptions.incrementAndGet();
+                connection.markSetupComplete();
+                connection.connectLock.notifyAll();
+                committed = true;
+            } else {
+                return;
+            }
+        }
+        if (dispatch) {
+            handleUpstreamText(connection, text);
+            return;
+        }
+        if (committed) {
+            if (oldUpstream != null) {
+                closeUpstreamQuietly(connection, oldUpstream, false);
+            }
+            sendStatus(connection, statusForMode(connection.mode));
+            log.info(
+                "Voice upstream reconnected sessionId={} resumptions={}",
+                connection.sessionId,
+                connection.resumptions.get()
+            );
+            for (String queued : deferred) {
+                handleUpstreamText(connection, queued);
+            }
+        }
+    }
+
+    private boolean isSetupCompleteMessage(String text) {
+        try {
+            JsonNode node = jsonMapper.readTree(text);
+            return node != null && node.isObject() && node.has("setupComplete");
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    private void onUpstreamListenerBroken(UpstreamListener source) {
+        VoiceConnection connection = source.connection;
+        boolean initialFailure = false;
+        boolean reconnecting = false;
+        boolean exhaust = false;
+        boolean proactiveFailure = false;
+        LiveUpstream failedUpstream = source.upstream;
+        synchronized (connection.connectLock) {
+            if (connection.finalized.get()) {
+                return;
+            }
+            if (source == connection.listener) {
+                connection.listener = null;
+                connection.upstream = null;
+                connection.connectLock.notifyAll();
+                if (!connection.setupCompleteSeen) {
+                    initialFailure = true;
+                } else {
+                    beginRecoveryLocked(connection);
+                    reconnecting = true;
+                    exhaust = !scheduleRecoveryLocked(connection);
+                }
+            } else if (source == connection.pendingListener) {
+                connection.pendingListener = null;
+                connection.pendingUpstream = null;
+                if (connection.recovering) {
+                    exhaust = !scheduleRecoveryLocked(connection);
+                } else {
+                    proactiveFailure = true;
+                }
+            } else {
+                return;
+            }
+        }
+        if (proactiveFailure) {
+            if (failedUpstream != null) {
+                abortQuietly(connection, failedUpstream);
+            }
+            log.warn("Voice proactive reconnect candidate failed sessionId={}", connection.sessionId);
+            return;
+        }
+        if (reconnecting) {
+            sendStatus(connection, "reconnecting");
+        }
+        if (failedUpstream != null) {
+            abortQuietly(connection, failedUpstream);
+        }
+        if (initialFailure) {
+            handleUpstreamFailure(connection);
+            return;
+        }
+        if (exhaust) {
+            handleUpstreamFailure(connection);
+        }
+    }
+
+    /** Marks the active socket broken from a send failure; returns false when the socket was already replaced. */
+    private boolean handleActiveUpstreamBroken(VoiceConnection connection, LiveUpstream failed) {
+        boolean initialFailure = false;
+        boolean reconnecting = false;
+        boolean exhaust = false;
+        synchronized (connection.connectLock) {
+            if (connection.finalized.get()) {
+                return true;
+            }
+            if (connection.upstream != failed) {
+                return false;
+            }
+            connection.listener = null;
+            connection.upstream = null;
+            connection.connectLock.notifyAll();
+            if (!connection.setupCompleteSeen) {
+                initialFailure = true;
+            } else {
+                beginRecoveryLocked(connection);
+                reconnecting = true;
+                exhaust = !scheduleRecoveryLocked(connection);
+            }
+        }
+        if (reconnecting) {
+            sendStatus(connection, "reconnecting");
+        }
+        abortQuietly(connection, failed);
+        if (initialFailure || exhaust) {
+            handleUpstreamFailure(connection);
+        }
+        return true;
+    }
+
+    /** Assumes {@code connection.connectLock} is held. */
+    private void beginRecoveryLocked(VoiceConnection connection) {
+        connection.recovering = true;
+        connection.recoveryToken++;
+        connection.reconnectAttempt = 0;
+        UpstreamListener pending = connection.pendingListener;
+        LiveUpstream pendingUpstream = connection.pendingUpstream;
+        connection.pendingListener = null;
+        connection.pendingUpstream = null;
+        if (pending != null) {
+            pending.deferred.clear();
+        }
+        if (pendingUpstream != null) {
+            abortQuietly(connection, pendingUpstream);
+        }
+    }
+
+    /** Assumes {@code connection.connectLock} is held; returns false when the retry budget is exhausted. */
+    private boolean scheduleRecoveryLocked(VoiceConnection connection) {
+        if (!connection.recovering || connection.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+            return false;
+        }
+        connection.reconnectAttempt++;
+        int attempt = connection.reconnectAttempt;
+        long token = connection.recoveryToken;
+        long delayMs = RECONNECT_BACKOFF_MS[attempt - 1];
+        CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS)
+            .execute(() -> runRecoveryAttempt(connection, token, attempt));
+        return true;
+    }
+
+    private void runRecoveryAttempt(VoiceConnection connection, long token, int attempt) {
+        boolean exhaust = false;
+        synchronized (connection.connectLock) {
+            if (connection.finalized.get()
+                || !connection.recovering
+                || connection.recoveryToken != token
+                || connection.reconnectAttempt != attempt
+                || connection.pendingListener != null
+                || connection.listener != null
+                || connection.upstream != null) {
+                return;
+            }
+            try {
+                openCandidateLocked(connection);
+                log.info(
+                    "Voice reconnect attempt started sessionId={} attempt={}",
+                    connection.sessionId,
+                    attempt
+                );
+                return;
+            } catch (RuntimeException ex) {
+                log.warn(
+                    "Voice reconnect attempt failed to start sessionId={} attempt={} error={}",
+                    connection.sessionId,
+                    attempt,
+                    ex.getClass().getSimpleName()
+                );
+                exhaust = !scheduleRecoveryLocked(connection);
+            }
+        }
+        if (exhaust) {
+            handleUpstreamFailure(connection);
+        }
+    }
+
+    private void abortQuietly(VoiceConnection connection, LiveUpstream upstream) {
+        closeUpstreamQuietly(connection, upstream, true);
+    }
+
+    private void closeUpstreamQuietly(VoiceConnection connection, LiveUpstream upstream, boolean abort) {
+        try {
+            if (abort) {
+                upstream.abort();
+            } else {
+                upstream.close();
+            }
+        } catch (RuntimeException ex) {
+            log.warn(
+                "Failed to stop Gemini Live upstream sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+        }
     }
 
     private String contextUpdateJson(String instruction) {
@@ -606,7 +961,7 @@ class LiveVoiceGateway {
                 ex.getClass().getSimpleName()
             );
             if (!connection.finalized.get()) {
-                handleUpstreamFailure(connection);
+                handleActiveUpstreamBroken(connection, upstream);
             }
             return false;
         }
@@ -660,7 +1015,7 @@ class LiveVoiceGateway {
             int latencyMs = connection.latencyMillis();
             int inputTokens = connection.promptTokens.get();
             int outputTokens = connection.responseTokens.get();
-            int resumptions = connection.resumptions;
+            int resumptions = connection.resumptions.get();
             BigDecimal audioSeconds = audioSeconds(connection.bytesSentUpstream.get());
             transactions.executeWithoutResult(status -> {
                 prep.finishVoiceScene(
@@ -750,7 +1105,7 @@ class LiveVoiceGateway {
         int latencyMs = connection.latencyMillis();
         int inputTokens = connection.promptTokens.get();
         int outputTokens = connection.responseTokens.get();
-        int resumptions = connection.resumptions;
+        int resumptions = connection.resumptions.get();
         PrepSessionStatus targetStatus = connection.targetStatusOnClose();
         List<TranscriptTurnInput> turns = connection.transcriptSnapshot();
         BigDecimal audioSeconds = audioSeconds(connection.bytesSentUpstream.get());
@@ -816,12 +1171,20 @@ class LiveVoiceGateway {
         }
         if (message.has("setupComplete") && !connection.finalized.get()) {
             connection.markSetupComplete();
-            sendStatus(connection, "live");
+            sendStatus(connection, statusForMode(connection.mode));
             log.info(
                 "Voice session live sessionId={} latencyMs={}",
                 connection.sessionId,
                 connection.latencyMillis()
             );
+        }
+        JsonNode resumptionUpdate = message.get("sessionResumptionUpdate");
+        if (resumptionUpdate != null && resumptionUpdate.isObject()) {
+            handleResumptionUpdate(connection, resumptionUpdate);
+        }
+        JsonNode goAway = message.get("goAway");
+        if (goAway != null && goAway.isObject()) {
+            handleGoAway(connection);
         }
         JsonNode serverContent = message.get("serverContent");
         if (serverContent != null && serverContent.isObject()) {
@@ -998,27 +1361,35 @@ class LiveVoiceGateway {
     }
 
     private void stopUpstream(VoiceConnection connection, boolean abort) {
-        LiveUpstream upstream = connection.upstream;
-        if (upstream == null) {
-            return;
+        LiveUpstream active;
+        LiveUpstream pending;
+        synchronized (connection.connectLock) {
+            connection.recoveryToken++;
+            connection.recovering = false;
+            connection.reconnectAttempt = 0;
+            active = connection.upstream;
+            pending = connection.pendingUpstream;
+            connection.upstream = null;
+            connection.pendingUpstream = null;
+            connection.pendingListener = null;
+            connection.listener = null;
+            connection.connectLock.notifyAll();
         }
-        try {
-            if (abort) {
-                upstream.abort();
-            } else {
-                upstream.close();
-            }
-        } catch (RuntimeException ex) {
-            log.warn(
-                "Failed to stop Gemini Live upstream sessionId={} error={}",
-                connection.sessionId,
-                ex.getClass().getSimpleName()
-            );
+        if (active != null) {
+            closeUpstreamQuietly(connection, active, abort);
+        }
+        if (pending != null) {
+            closeUpstreamQuietly(connection, pending, abort);
         }
     }
 
     private void cleanup(VoiceConnection connection) {
         connections.remove(connection.sessionId, connection);
+        synchronized (connection.connectLock) {
+            connection.recoveryToken++;
+            connection.recovering = false;
+            connection.connectLock.notifyAll();
+        }
         connection.upstreamQueue.close();
         connection.outgoingQueue.close();
         Thread upstreamPump = connection.upstreamPump;
@@ -1089,6 +1460,8 @@ class LiveVoiceGateway {
     private final class UpstreamListener implements LiveListener {
 
         private final VoiceConnection connection;
+        private final List<String> deferred = new ArrayList<>();
+        private volatile LiveUpstream upstream;
 
         private UpstreamListener(VoiceConnection connection) {
             this.connection = connection;
@@ -1101,17 +1474,17 @@ class LiveVoiceGateway {
 
         @Override
         public void onText(String text) {
-            handleUpstreamText(connection, text);
+            onUpstreamText(this, text);
         }
 
         @Override
         public void onClose(int statusCode, String reason) {
-            handleUpstreamFailure(connection);
+            onUpstreamListenerBroken(this);
         }
 
         @Override
         public void onError(Throwable error) {
-            handleUpstreamFailure(connection);
+            onUpstreamListenerBroken(this);
         }
     }
 
@@ -1160,11 +1533,21 @@ class LiveVoiceGateway {
         private TranscriptTurnRole currentRole;
         private final StringBuilder currentText = new StringBuilder();
         private boolean turnLimitWarned;
+        private final Object connectLock = new Object();
         private volatile LiveUpstream upstream;
+        private volatile UpstreamListener listener;
+        private volatile LiveUpstream pendingUpstream;
+        private volatile UpstreamListener pendingListener;
+        private volatile boolean setupCompleteSeen;
+        private volatile String resumeHandle;
+        private volatile boolean resumable;
+        private volatile boolean recovering;
+        private long recoveryToken;
+        private int reconnectAttempt;
         private volatile long setupCompleteNanos = -1L;
         private volatile VoiceMode mode = VoiceMode.ACTOR;
         private volatile String loreContext = "";
-        private volatile int resumptions;
+        private final AtomicInteger resumptions = new AtomicInteger();
         private volatile Thread upstreamPump;
         private volatile Thread downstreamPump;
 
@@ -1184,18 +1567,8 @@ class LiveVoiceGateway {
             this.connectStartedNanos = connectStartedNanos;
         }
 
-        private void attachUpstream(LiveUpstream upstream) {
-            this.upstream = upstream;
-            if (finalized.get()) {
-                try {
-                    upstream.abort();
-                } catch (RuntimeException ignored) {
-                    // The session already failed while the upstream was being attached.
-                }
-            }
-        }
-
         private void markSetupComplete() {
+            setupCompleteSeen = true;
             if (setupCompleteNanos < 0) {
                 setupCompleteNanos = Math.max(0L, System.nanoTime() - connectStartedNanos);
             }
