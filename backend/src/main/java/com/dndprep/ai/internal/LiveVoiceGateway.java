@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -159,6 +160,10 @@ class LiveVoiceGateway {
         String type = typeNode.asString();
         if ("end_scene".equals(type)) {
             endScene(connection);
+            return;
+        }
+        if ("mode_switch".equals(type)) {
+            modeSwitch(connection, message);
             return;
         }
         log.warn("Ignoring unknown voice control event sessionId={} type={}", connection.sessionId, type);
@@ -322,6 +327,115 @@ class LiveVoiceGateway {
             );
         } finally {
             cleanup(connection);
+        }
+    }
+
+    private void modeSwitch(VoiceConnection connection, JsonNode message) {
+        JsonNode modeNode = message.get("mode");
+        if (modeNode == null || !modeNode.isString()) {
+            log.warn("Ignoring mode_switch without string mode sessionId={}", connection.sessionId);
+            return;
+        }
+        VoiceMode target;
+        if ("ACTOR".equals(modeNode.asString())) {
+            target = VoiceMode.ACTOR;
+        } else if ("COACH".equals(modeNode.asString())) {
+            target = VoiceMode.COACH;
+        } else {
+            log.warn("Ignoring mode_switch with unknown mode sessionId={}", connection.sessionId);
+            return;
+        }
+        LiveUpstream upstream = connection.upstream;
+        if (upstream == null || connection.finalized.get()) {
+            return;
+        }
+        String instruction = systemInstruction(connection, target);
+        String payload;
+        try {
+            payload = contextUpdateJson(instruction);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to serialize voice contextUpdate sessionId={}", connection.sessionId);
+            handleUpstreamFailure(connection);
+            return;
+        }
+        long seq = connection.modeRequestSeq.incrementAndGet();
+        CompletableFuture<Void> send;
+        try {
+            send = upstream.sendText(payload);
+        } catch (RuntimeException ex) {
+            log.warn(
+                "Voice contextUpdate send failed sessionId={} error={}",
+                connection.sessionId,
+                ex.getClass().getSimpleName()
+            );
+            handleUpstreamFailure(connection);
+            return;
+        }
+        send.whenComplete((ignored, error) -> {
+            if (error != null) {
+                if (!connection.finalized.get()) {
+                    log.warn(
+                        "Voice contextUpdate send failed sessionId={} error={}",
+                        connection.sessionId,
+                        error.getClass().getSimpleName()
+                    );
+                    handleUpstreamFailure(connection);
+                }
+                return;
+            }
+            if (connection.finalized.get()) {
+                return;
+            }
+            synchronized (connection.modeLock) {
+                if (connection.modeRequestSeq.get() != seq) {
+                    return;
+                }
+                connection.mode = target;
+            }
+            sendModeSwitch(connection, target);
+            sendStatus(connection, target == VoiceMode.COACH ? "coach" : "live");
+            log.info("Voice mode switched sessionId={} mode={}", connection.sessionId, target);
+        });
+    }
+
+    /** Builds the system instruction for a mode, appending accumulated lore only for ACTOR. */
+    private String systemInstruction(VoiceConnection connection, VoiceMode target) {
+        String prompt = prompts.text(target == VoiceMode.COACH
+            ? PromptRegistry.COACH_PAUSE_V1
+            : PromptRegistry.LIVE_SCENE_V1);
+        String base = contextAssembler
+            .assemble(connection.ownerId, connection.campaignId, connection.characterId, prompt)
+            .text();
+        if (target == VoiceMode.COACH) {
+            return base;
+        }
+        String lore = connection.currentLoreContext();
+        if (lore.isEmpty()) {
+            return base;
+        }
+        return base + "\n\n" + lore;
+    }
+
+    private String contextUpdateJson(String instruction) {
+        Map<String, Object> part = new LinkedHashMap<>();
+        part.put("text", instruction);
+        Map<String, Object> systemInstruction = new LinkedHashMap<>();
+        systemInstruction.put("parts", List.of(part));
+        Map<String, Object> contextUpdate = new LinkedHashMap<>();
+        contextUpdate.put("systemInstruction", systemInstruction);
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("contextUpdate", contextUpdate);
+        return jsonMapper.writeValueAsString(root);
+    }
+
+    private void sendModeSwitch(VoiceConnection connection, VoiceMode mode) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", "mode_switch");
+        payload.put("mode", mode.name());
+        try {
+            sendControl(connection, jsonMapper.writeValueAsString(payload));
+        } catch (RuntimeException ex) {
+            log.warn("Failed to serialize mode_switch sessionId={}", connection.sessionId);
         }
     }
 
@@ -798,11 +912,13 @@ class LiveVoiceGateway {
         private final UUID characterId;
         private final long connectStartedNanos;
         private final Object sendLock = new Object();
+        private final Object modeLock = new Object();
         private final Object transcriptLock = new Object();
         private final AtomicInteger promptTokens = new AtomicInteger();
         private final AtomicInteger responseTokens = new AtomicInteger();
         private final AtomicLong bytesSentUpstream = new AtomicLong();
         private final AtomicLong outGeneration = new AtomicLong();
+        private final AtomicLong modeRequestSeq = new AtomicLong();
         private final AtomicBoolean finalized = new AtomicBoolean();
         private final VoiceAudioQueue upstreamQueue = new VoiceAudioQueue();
         private final VoiceAudioQueue outgoingQueue = new VoiceAudioQueue();
@@ -814,6 +930,7 @@ class LiveVoiceGateway {
         private volatile LiveUpstream upstream;
         private volatile long setupCompleteNanos = -1L;
         private volatile VoiceMode mode = VoiceMode.ACTOR;
+        private volatile String loreContext = "";
         private volatile int resumptions;
         private volatile Thread upstreamPump;
         private volatile Thread downstreamPump;
@@ -909,6 +1026,11 @@ class LiveVoiceGateway {
 
         private PrepSessionStatus targetStatusOnClose() {
             return mode == VoiceMode.COACH ? PrepSessionStatus.PAUSED : PrepSessionStatus.ACTIVE;
+        }
+
+        /** Accumulated lookup_lore block for the live scene; populated by the tool handler. */
+        private String currentLoreContext() {
+            return loreContext;
         }
     }
 }
