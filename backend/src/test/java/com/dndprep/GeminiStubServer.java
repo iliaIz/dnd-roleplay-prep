@@ -186,6 +186,21 @@ public final class GeminiStubServer implements AutoCloseable {
         return live.sendToLatest(jsonMessage);
     }
 
+    /** Sends a JSON message as a binary WebSocket frame to the most recently opened connection. */
+    public boolean sendLiveBinary(String jsonMessage) {
+        return live.sendBinaryToLatest(jsonMessage);
+    }
+
+    /** Sends a binary message split into WebSocket fragments to the most recently opened connection. */
+    public boolean sendLiveBinaryFragments(String... parts) {
+        return live.sendBinaryFragmentsToLatest(parts);
+    }
+
+    /** Sends a text message split into WebSocket fragments to the most recently opened connection. */
+    public boolean sendLiveTextFragments(String... parts) {
+        return live.sendTextFragmentsToLatest(parts);
+    }
+
     /** Sends a JSON message to every open live connection. */
     public int broadcastLiveMessage(String jsonMessage) {
         return live.broadcast(jsonMessage);
@@ -325,6 +340,32 @@ public final class GeminiStubServer implements AutoCloseable {
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("query", query);
         return liveToolCall(id, "lookup_lore", args);
+    }
+
+    /** {@code toolCall} for {@code lookup_lore} without an {@code id} field. */
+    public static String liveLookupLoreCallWithoutId(String query) {
+        return liveLookupLoreCallWithRawId(null, query);
+    }
+
+    /** {@code toolCall} for {@code lookup_lore} with a blank {@code id} string. */
+    public static String liveLookupLoreCallWithBlankId(String query) {
+        return liveLookupLoreCallWithRawId("   ", query);
+    }
+
+    private static String liveLookupLoreCallWithRawId(String id, String query) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("query", query);
+        Map<String, Object> call = new LinkedHashMap<>();
+        if (id != null) {
+            call.put("id", id);
+        }
+        call.put("name", "lookup_lore");
+        call.put("args", args);
+        Map<String, Object> toolCall = new LinkedHashMap<>();
+        toolCall.put("functionCalls", List.of(call));
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put("toolCall", toolCall);
+        return writeJson(message);
     }
 
     public static String liveToolCallCancellation(String... ids) {

@@ -11,6 +11,7 @@
     "outputAudioTranscription": true,
     "tool": {
       "name": "lookup_lore",
+      "behavior": "NON_BLOCKING",
       "parameters": {
         "type": "OBJECT",
         "properties": {

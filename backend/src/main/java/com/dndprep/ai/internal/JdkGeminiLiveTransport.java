@@ -1,9 +1,11 @@
 package com.dndprep.ai.internal;
 
 import com.dndprep.shared.config.AppProperties;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -89,6 +91,7 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
         function.put("name", "lookup_lore");
         function.put("description", "Поиск по лору кампании по текстовому запросу");
         function.put("parameters", parameters);
+        function.put("behavior", "NON_BLOCKING");
 
         Map<String, Object> tools = new LinkedHashMap<>();
         tools.put("functionDeclarations", List.of(function));
@@ -124,6 +127,7 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
         private final AtomicBoolean terminal = new AtomicBoolean();
         private final Object sendLock = new Object();
         private final StringBuilder textBuffer = new StringBuilder();
+        private final ByteArrayOutputStream binaryBuffer = new ByteArrayOutputStream();
         private CompletableFuture<Void> sendTail = CompletableFuture.completedFuture(null);
         private volatile CompletableFuture<WebSocket> connectFuture;
 
@@ -229,6 +233,18 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
 
         @Override
         public CompletionStage<?> onBinary(WebSocket socket, java.nio.ByteBuffer data, boolean last) {
+            byte[] chunk = new byte[data.remaining()];
+            data.get(chunk);
+            binaryBuffer.write(chunk, 0, chunk.length);
+            if (last) {
+                String message = new String(binaryBuffer.toByteArray(), StandardCharsets.UTF_8);
+                binaryBuffer.reset();
+                try {
+                    listener.onText(message);
+                } catch (RuntimeException ex) {
+                    notifyError(ex);
+                }
+            }
             socket.request(1);
             return null;
         }
@@ -236,6 +252,8 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
         @Override
         public CompletionStage<?> onClose(WebSocket socket, int statusCode, String reason) {
             ready.completeExceptionally(new IllegalStateException("Live upstream closed before open"));
+            textBuffer.setLength(0);
+            binaryBuffer.reset();
             if (terminal.compareAndSet(false, true)) {
                 try {
                     listener.onClose(statusCode, reason);
@@ -249,6 +267,8 @@ class JdkGeminiLiveTransport implements GeminiLiveTransport {
         @Override
         public void onError(WebSocket socket, Throwable error) {
             ready.completeExceptionally(error);
+            textBuffer.setLength(0);
+            binaryBuffer.reset();
             if (!stopped.get()) {
                 notifyError(error);
             }

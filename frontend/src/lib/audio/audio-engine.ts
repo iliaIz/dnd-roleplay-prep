@@ -160,9 +160,10 @@ export function parseControlEventObject(value: unknown): VoiceControlEvent | nul
 }
 
 /**
- * Playback jitter buffer. Holds 20 ms PCM16 frames and only releases the first frame once
- * at least 4 frames (80 ms) are buffered; playback resumes with the same 80 ms cushion after
- * an underrun and resets immediately on `clear()` (barge-in).
+ * Playback jitter gate. Holds 20 ms PCM16 frames until 4 frames (80 ms) are buffered,
+ * then opens the gate and releases all of them at once; while the gate is open every new
+ * whole frame is released immediately. The gate closes again when the playback worklet
+ * reports that its queue drained (`markDrained()`) or on `clear()` (barge-in/teardown).
  */
 export class JitterBuffer {
   private frames: ArrayBuffer[] = [];
@@ -187,18 +188,25 @@ export class JitterBuffer {
     }
   }
 
-  pull(): ArrayBuffer | null {
+  /**
+   * Removes and returns the frames that should be posted to the playback worklet now.
+   * Returns an empty list while the gate is closed and fewer than 4 frames are buffered.
+   */
+  takeReadyFrames(): ArrayBuffer[] {
     if (!this.playing) {
       if (this.frames.length < JITTER_BUFFER_FRAMES) {
-        return null;
+        return [];
       }
       this.playing = true;
     }
-    const frame = this.frames.shift();
-    if (!frame || this.frames.length === 0) {
-      this.playing = false;
-    }
-    return frame ?? null;
+    const ready = this.frames;
+    this.frames = [];
+    return ready;
+  }
+
+  /** Closes the gate after the worklet reports that playback drained. */
+  markDrained(): void {
+    this.playing = false;
   }
 
   clear(): void {
@@ -228,7 +236,6 @@ export class AudioSessionEngine {
   private captureNode: AudioWorkletNode | null = null;
   private captureSink: GainNode | null = null;
   private playbackNode: AudioWorkletNode | null = null;
-  private playbackTimer: ReturnType<typeof setInterval> | null = null;
   private readonly jitterBuffer = new JitterBuffer();
   private pendingPlaybackBytes = new Uint8Array(0);
   private muted = false;
@@ -350,6 +357,8 @@ export class AudioSessionEngine {
           outputChannelCount: [1],
         });
         this.playbackNode = playbackNode;
+        playbackNode.port.onmessage = (event: MessageEvent) =>
+          this.handlePlaybackMessage(event.data);
         playbackNode.connect(audioContext.destination);
       } catch (error) {
         throw new AudioEngineError('worklet', 'Failed to initialise audio worklet nodes', {
@@ -380,7 +389,6 @@ export class AudioSessionEngine {
       this.config = config;
       this.connected = true;
       this.connecting = false;
-      this.playbackTimer = setInterval(() => this.pumpPlayback(), AUDIO_FRAME_MS);
     } catch (error) {
       if (token === this.connectionToken) {
         this.connecting = false;
@@ -397,7 +405,7 @@ export class AudioSessionEngine {
   }
 
   /**
-   * Releases audio nodes, microphone track, WebSocket and pending timers.
+   * Releases audio nodes, microphone track and WebSocket.
    * Safe to call repeatedly and when not connected.
    */
   async disconnect(): Promise<void> {
@@ -422,10 +430,18 @@ export class AudioSessionEngine {
     resetAudioSession();
   }
 
-  /** Mutes microphone transmission; playback of director audio is not affected. */
+  /**
+   * Mutes microphone transmission; playback of director audio is not affected.
+   * On the false -> true transition while the socket is open, signals the server with
+   * exactly one `audio_stream_end` control event so it can finalize the current turn.
+   */
   setMuted(muted: boolean): void {
+    const wasMuted = this.muted;
     this.muted = muted;
     useAudioSessionStore.setState({ isMicMuted: muted });
+    if (!wasMuted && muted) {
+      this.sendJson({ type: 'audio_stream_end' });
+    }
   }
 
   /** Immediately drops the playback jitter buffer and silences the playback worklet. */
@@ -517,10 +533,6 @@ export class AudioSessionEngine {
   }
 
   private async teardown(): Promise<void> {
-    if (this.playbackTimer !== null) {
-      clearInterval(this.playbackTimer);
-      this.playbackTimer = null;
-    }
     this.jitterBuffer.clear();
     this.pendingPlaybackBytes = new Uint8Array(0);
     this.rejectPendingOpen(new AudioEngineError('connection', 'Voice connection was closed'));
@@ -554,6 +566,7 @@ export class AudioSessionEngine {
       }
     }
     if (playbackNode) {
+      playbackNode.port.onmessage = null;
       try {
         playbackNode.disconnect();
       } catch {
@@ -634,6 +647,7 @@ export class AudioSessionEngine {
     while (usable - offset >= PLAYBACK_FRAME_BYTES) {
       const slice = bytes.slice(offset, offset + PLAYBACK_FRAME_BYTES);
       this.jitterBuffer.push(slice.buffer);
+      this.flushPlayback();
       offset += PLAYBACK_FRAME_BYTES;
     }
     if (offset < usable) {
@@ -641,12 +655,22 @@ export class AudioSessionEngine {
     }
   }
 
-  private pumpPlayback(): void {
-    const frame = this.jitterBuffer.pull();
-    if (!frame || !this.playbackNode) {
+  /** Posts every frame released by the jitter gate to the playback worklet as a transferable. */
+  private flushPlayback(): void {
+    const node = this.playbackNode;
+    if (!node) {
       return;
     }
-    this.playbackNode.port.postMessage(frame, [frame]);
+    const frames = this.jitterBuffer.takeReadyFrames();
+    for (const frame of frames) {
+      node.port.postMessage(frame, [frame]);
+    }
+  }
+
+  private handlePlaybackMessage(data: unknown): void {
+    if (isRecord(data) && data.type === 'drained') {
+      this.jitterBuffer.markDrained();
+    }
   }
 
   private isSocketOpen(): boolean {

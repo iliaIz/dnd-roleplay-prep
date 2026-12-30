@@ -210,13 +210,46 @@ public final class GeminiLiveStubServer implements AutoCloseable {
     }
 
     public boolean sendToLatest(String message) {
-        List<Connection> snapshot = List.copyOf(openConnections);
-        if (snapshot.isEmpty()) {
+        Connection latest = latestConnection();
+        if (latest == null) {
             return false;
         }
-        Connection latest = snapshot.stream().max((a, b) -> Integer.compare(a.id, b.id)).orElseThrow();
-        latest.sendText(message);
-        return true;
+        return latest.sendText(message);
+    }
+
+    /** Sends a UTF-8 JSON message as a single WebSocket binary frame to the latest connection. */
+    public boolean sendBinaryToLatest(String message) {
+        Connection latest = latestConnection();
+        if (latest == null) {
+            return false;
+        }
+        return latest.sendFrame(OPCODE_BINARY, message.getBytes(UTF_8));
+    }
+
+    /** Sends a binary message split into fragmented WebSocket frames to the latest connection. */
+    public boolean sendBinaryFragmentsToLatest(String... parts) {
+        Connection latest = latestConnection();
+        if (latest == null) {
+            return false;
+        }
+        return latest.sendFragments(OPCODE_BINARY, parts);
+    }
+
+    /** Sends a text message split into fragmented WebSocket frames to the latest connection. */
+    public boolean sendTextFragmentsToLatest(String... parts) {
+        Connection latest = latestConnection();
+        if (latest == null) {
+            return false;
+        }
+        return latest.sendFragments(OPCODE_TEXT, parts);
+    }
+
+    private Connection latestConnection() {
+        List<Connection> snapshot = List.copyOf(openConnections);
+        if (snapshot.isEmpty()) {
+            return null;
+        }
+        return snapshot.stream().max((a, b) -> Integer.compare(a.id, b.id)).orElseThrow();
     }
 
     public int broadcast(String message) {
@@ -923,12 +956,38 @@ public final class GeminiLiveStubServer implements AutoCloseable {
         }
 
         private boolean sendFrame(int opcode, byte[] payload) {
+            return sendFrame(opcode, payload, true);
+        }
+
+        private boolean sendFragments(int opcode, String... parts) {
             synchronized (writeLock) {
                 if (!open || socket.isClosed()) {
                     return false;
                 }
                 try {
-                    writeFrameHeader(opcode, payload.length);
+                    for (int i = 0; i < parts.length; i++) {
+                        int frameOpcode = i == 0 ? opcode : OPCODE_CONTINUATION;
+                        boolean fin = i == parts.length - 1;
+                        byte[] payload = parts[i].getBytes(UTF_8);
+                        writeFrameHeader(frameOpcode, payload.length, fin);
+                        out.write(payload);
+                    }
+                    out.flush();
+                    return true;
+                } catch (IOException e) {
+                    open = false;
+                    return false;
+                }
+            }
+        }
+
+        private boolean sendFrame(int opcode, byte[] payload, boolean fin) {
+            synchronized (writeLock) {
+                if (!open || socket.isClosed()) {
+                    return false;
+                }
+                try {
+                    writeFrameHeader(opcode, payload.length, fin);
                     out.write(payload);
                     out.flush();
                     return true;
@@ -939,8 +998,8 @@ public final class GeminiLiveStubServer implements AutoCloseable {
             }
         }
 
-        private void writeFrameHeader(int opcode, int length) throws IOException {
-            out.write(0x80 | opcode);
+        private void writeFrameHeader(int opcode, int length, boolean fin) throws IOException {
+            out.write((fin ? 0x80 : 0x00) | opcode);
             if (length <= 125) {
                 out.write(length);
             } else if (length <= 0xFFFF) {

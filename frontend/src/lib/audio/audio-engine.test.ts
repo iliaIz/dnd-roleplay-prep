@@ -275,7 +275,6 @@ function captureFrame(fill = 7): ArrayBuffer {
 let getUserMedia: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  vi.useFakeTimers();
   FakeWebSocket.reset();
   FakeAudioWorkletNode.reset();
   FakeAudioContext.reset();
@@ -291,7 +290,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
   resetAudioSession();
 });
@@ -363,6 +361,7 @@ describe('AudioSessionEngine.connect', () => {
 
     expect(playback.options).toMatchObject({ numberOfInputs: 0, numberOfOutputs: 1 });
     expect(playback.connectedTo).toContain(context.destination);
+    expect(typeof playback.port.onmessage).toBe('function');
     expect(playback.port.audioFrames()).toHaveLength(0);
 
     // Connection starts in "connecting" until the server sends session_status.
@@ -424,6 +423,12 @@ describe('AudioSessionEngine.connect', () => {
       expect(content).not.toMatch(/ScriptProcessor/);
     }
   });
+
+  it('never pumps playback with timers on the main thread', () => {
+    const content = readFileSync(resolve(process.cwd(), 'src/lib/audio/audio-engine.ts'), 'utf8');
+    expect(content).not.toMatch(/\bsetInterval\b/);
+    expect(content).not.toMatch(/\bsetTimeout\b/);
+  });
 });
 
 describe('AudioSessionEngine binary audio', () => {
@@ -441,51 +446,79 @@ describe('AudioSessionEngine binary audio', () => {
     expect(socket.sent).toHaveLength(1);
   });
 
-  it('buffers 80 ms (4 frames) of playback before a smooth start and keeps frame order', async () => {
+  it('starts playback right after the 4th whole frame (80 ms prefill) without timers', async () => {
     const { engine, socket, playback } = await connectEngine();
     expect(JITTER_BUFFER_MS).toBe(80);
     expect(JITTER_BUFFER_FRAMES).toBe(4);
+    expect(JITTER_BUFFER_MS).toBe(JITTER_BUFFER_FRAMES * AUDIO_FRAME_MS);
 
     for (let i = 1; i <= 3; i += 1) {
       socket.serverSend(playbackFrame(i));
     }
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 3);
     expect(playback.port.binaryCount()).toBe(0);
     expect(engine.isPlaying).toBe(false);
     expect(engine.bufferedPlaybackFrames).toBe(3);
     expect(engine.bufferedPlaybackMs).toBe(60);
 
     socket.serverSend(playbackFrame(4));
-    expect(engine.bufferedPlaybackMs).toBe(80);
 
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(1);
+    // All four buffered frames are posted at once, immediately and as transferables.
+    const frames = playback.port.audioFrames();
+    expect(frames).toHaveLength(4);
+    expect(frames.every((frame) => frame.byteLength === PLAYBACK_FRAME_BYTES)).toBe(true);
+    expect(frames.map((frame) => new Uint8Array(frame)[0])).toEqual([1, 2, 3, 4]);
+    expect(
+      playback.port.posted
+        .filter((entry) => entry.data instanceof ArrayBuffer)
+        .every((entry) => entry.transfer?.length === 1 && entry.transfer?.[0] === entry.data),
+    ).toBe(true);
     expect(engine.isPlaying).toBe(true);
-    expect(new Uint8Array(playback.port.audioFrames()[0] as ArrayBuffer)[0]).toBe(1);
+    expect(engine.bufferedPlaybackFrames).toBe(0);
+    expect(engine.bufferedPlaybackMs).toBe(0);
 
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(4);
-    expect(playback.port.audioFrames().map((frame) => new Uint8Array(frame)[0])).toEqual([
-      1, 2, 3, 4,
-    ]);
-
-    // Underrun: playback stops and needs a fresh 80 ms cushion before resuming.
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(engine.isPlaying).toBe(false);
+    // While the gate is open every following whole frame is posted immediately, in order.
     socket.serverSend(playbackFrame(5));
     socket.serverSend(playbackFrame(6));
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 4);
-    expect(playback.port.binaryCount()).toBe(4);
-    socket.serverSend(playbackFrame(7));
-    socket.serverSend(playbackFrame(8));
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(5);
-    expect(new Uint8Array(playback.port.audioFrames()[4] as ArrayBuffer)[0]).toBe(5);
+    expect(playback.port.audioFrames().map((frame) => new Uint8Array(frame)[0])).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
+    expect(engine.isPlaying).toBe(true);
   });
 
-  it('splits larger binary downstream messages into 960-byte playback frames and ignores invalid buffers', async () => {
+  it('closes the gate on worklet drained and requires a fresh 80 ms prefill before resuming', async () => {
+    const { engine, socket, playback } = await connectEngine();
+    for (let i = 1; i <= 4; i += 1) {
+      socket.serverSend(playbackFrame(i));
+    }
+    expect(playback.port.binaryCount()).toBe(4);
+    expect(engine.isPlaying).toBe(true);
+
+    playback.port.emit({ type: 'drained' });
+    expect(engine.isPlaying).toBe(false);
+
+    socket.serverSend(playbackFrame(5));
+    socket.serverSend(playbackFrame(6));
+    socket.serverSend(playbackFrame(7));
+    expect(playback.port.binaryCount()).toBe(4);
+    expect(engine.isPlaying).toBe(false);
+    expect(engine.bufferedPlaybackFrames).toBe(3);
+    expect(engine.bufferedPlaybackMs).toBe(60);
+
+    socket.serverSend(playbackFrame(8));
+    expect(playback.port.binaryCount()).toBe(8);
+    expect(playback.port.audioFrames().slice(4).map((frame) => new Uint8Array(frame)[0])).toEqual([
+      5, 6, 7, 8,
+    ]);
+    expect(engine.isPlaying).toBe(true);
+    expect(engine.bufferedPlaybackFrames).toBe(0);
+
+    // Unknown/malformed worklet messages do not change playback state.
+    playback.port.emit({ type: 'something_else' });
+    playback.port.emit('drained');
+    expect(engine.isPlaying).toBe(true);
+  });
+
+  it('splits larger binary downstream messages into 960-byte frames, reassembles partial frames and ignores invalid buffers', async () => {
     const { engine, socket, playback } = await connectEngine();
     const combined = new Uint8Array(PLAYBACK_FRAME_BYTES * 3);
     for (let i = 0; i < combined.length; i += 1) {
@@ -495,41 +528,34 @@ describe('AudioSessionEngine binary audio', () => {
     socket.serverSend(combined.buffer);
     expect(engine.bufferedPlaybackFrames).toBe(3);
     expect(engine.bufferedPlaybackMs).toBe(60);
+    expect(playback.port.binaryCount()).toBe(0);
 
     // A partial frame is kept until the rest arrives (2 x 480-byte chunks = 1 frame).
     socket.serverSend(new Uint8Array(480).fill(4).buffer);
     expect(engine.bufferedPlaybackFrames).toBe(3);
     socket.serverSend(new Uint8Array(480).fill(4).buffer);
-    expect(engine.bufferedPlaybackFrames).toBe(4);
-    expect(engine.bufferedPlaybackMs).toBe(80);
-
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 4);
+    expect(engine.bufferedPlaybackFrames).toBe(0);
     expect(playback.port.binaryCount()).toBe(4);
-    expect(new Uint8Array(playback.port.audioFrames()[3] as ArrayBuffer)[0]).toBe(4);
+    expect(playback.port.audioFrames().map((frame) => new Uint8Array(frame)[0])).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(engine.isPlaying).toBe(true);
 
     // Empty and malformed binary frames do not crash or enqueue anything.
     socket.serverSend(new ArrayBuffer(0));
     socket.serverSend(new ArrayBuffer(3));
     expect(engine.bufferedPlaybackFrames).toBe(0);
-  });
-
-  it('caps the playback buffer and drops the oldest frames on overflow', async () => {
-    const { engine, socket } = await connectEngine();
-    for (let i = 0; i < JITTER_BUFFER_MAX_FRAMES + 10; i += 1) {
-      socket.serverSend(playbackFrame(i % 250));
-    }
-    expect(engine.bufferedPlaybackFrames).toBe(JITTER_BUFFER_MAX_FRAMES);
+    expect(playback.port.binaryCount()).toBe(4);
   });
 });
 
 describe('AudioSessionEngine barge-in', () => {
-  it('clears the playback buffer and silences the playback worklet immediately on server barge_in', async () => {
+  it('clears main-thread buffers and the playback worklet immediately on server barge_in', async () => {
     const { engine, socket, playback, events } = await connectEngine();
     for (let i = 1; i <= 8; i += 1) {
       socket.serverSend(playbackFrame(i));
     }
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 2);
-    expect(playback.port.binaryCount()).toBe(2);
+    expect(playback.port.binaryCount()).toBe(8);
     expect(engine.isPlaying).toBe(true);
 
     socket.serverSend(JSON.stringify({ type: 'barge_in' }));
@@ -540,17 +566,43 @@ describe('AudioSessionEngine barge-in', () => {
     expect(playback.port.posted.at(-1)?.data).toEqual({ type: 'clear' });
     expect(events.at(-1)).toEqual({ type: 'barge_in' });
 
-    // No buffered audio is played on subsequent ticks.
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 6);
-    expect(playback.port.binaryCount()).toBe(2);
+    // No buffered audio is posted after the clear.
+    expect(playback.port.binaryCount()).toBe(8);
 
     // Playback resumes with a fresh 80 ms cushion and new frames only.
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 3; i += 1) {
       socket.serverSend(playbackFrame(100 + i));
     }
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(3);
-    expect(new Uint8Array(playback.port.audioFrames()[2] as ArrayBuffer)[0]).toBe(101);
+    expect(playback.port.binaryCount()).toBe(8);
+    expect(engine.bufferedPlaybackFrames).toBe(3);
+    socket.serverSend(playbackFrame(104));
+    expect(playback.port.binaryCount()).toBe(12);
+    expect(playback.port.audioFrames().slice(8).map((frame) => new Uint8Array(frame)[0])).toEqual([
+      101, 102, 103, 104,
+    ]);
+  });
+
+  it('drops frames that were still filling the jitter gate on barge-in', async () => {
+    const { engine, socket, playback } = await connectEngine();
+    socket.serverSend(playbackFrame(1));
+    socket.serverSend(playbackFrame(2));
+    expect(playback.port.binaryCount()).toBe(0);
+
+    engine.bargeIn();
+
+    expect(engine.bufferedPlaybackFrames).toBe(0);
+    expect(engine.isPlaying).toBe(false);
+    expect(playback.port.posted.at(-1)?.data).toEqual({ type: 'clear' });
+
+    socket.serverSend(playbackFrame(10));
+    socket.serverSend(playbackFrame(11));
+    expect(playback.port.binaryCount()).toBe(0);
+    socket.serverSend(playbackFrame(12));
+    socket.serverSend(playbackFrame(13));
+    expect(playback.port.binaryCount()).toBe(4);
+    expect(playback.port.audioFrames().map((frame) => new Uint8Array(frame)[0])).toEqual([
+      10, 11, 12, 13,
+    ]);
   });
 
   it('clears playback immediately via the bargeIn() method and is a safe no-op when idle', async () => {
@@ -561,16 +613,14 @@ describe('AudioSessionEngine barge-in', () => {
     for (let i = 1; i <= 6; i += 1) {
       socket.serverSend(playbackFrame(i));
     }
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(1);
+    expect(playback.port.binaryCount()).toBe(6);
 
     engine.bargeIn();
 
     expect(engine.bufferedPlaybackFrames).toBe(0);
     expect(engine.isPlaying).toBe(false);
     expect(playback.port.posted.at(-1)?.data).toEqual({ type: 'clear' });
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 4);
-    expect(playback.port.binaryCount()).toBe(1);
+    expect(playback.port.binaryCount()).toBe(6);
   });
 });
 
@@ -591,14 +641,54 @@ describe('AudioSessionEngine mute', () => {
     socket.serverSend(playbackFrame(2));
     socket.serverSend(playbackFrame(3));
     socket.serverSend(playbackFrame(4));
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(1);
+    expect(playback.port.binaryCount()).toBe(4);
 
     engine.setMuted(false);
     expect(useAudioSessionStore.getState().isMicMuted).toBe(false);
     const frame = captureFrame(9);
     capture.port.emit(frame);
     expect(socket.sentBinary()).toEqual([frame]);
+  });
+
+  it('sends exactly one audio_stream_end on the false -> true mute transition while open', async () => {
+    const { engine, socket } = await connectEngine();
+    expect(engine.isMuted).toBe(false);
+
+    engine.setMuted(true);
+    engine.setMuted(true);
+    expect(socket.sentText()).toEqual([JSON.stringify({ type: 'audio_stream_end' })]);
+
+    // Unmuting itself sends nothing, but the next mute transition signals again.
+    engine.setMuted(false);
+    expect(socket.sentText()).toHaveLength(1);
+    engine.setMuted(true);
+    expect(socket.sentText()).toEqual([
+      JSON.stringify({ type: 'audio_stream_end' }),
+      JSON.stringify({ type: 'audio_stream_end' }),
+    ]);
+  });
+
+  it('does not send or throw when muting before connect or after disconnect', async () => {
+    const engine = new AudioSessionEngine();
+    expect(() => engine.setMuted(true)).not.toThrow();
+    expect(engine.isMuted).toBe(true);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    const connected = await connectEngine();
+    await connected.engine.disconnect();
+    const sentBeforeMute = connected.socket.sent.length;
+    expect(() => connected.engine.setMuted(true)).not.toThrow();
+    expect(connected.socket.sent).toHaveLength(sentBeforeMute);
+
+    // A fresh connect resets mute state and can signal audio_stream_end again.
+    await connected.engine.connect(connected.config);
+    const reconnectedSocket = FakeWebSocket.instances.at(-1);
+    expect(reconnectedSocket).toBeDefined();
+    expect(connected.engine.isMuted).toBe(false);
+    expect(useAudioSessionStore.getState().isMicMuted).toBe(false);
+    connected.engine.setMuted(true);
+    expect(reconnectedSocket?.sentText()).toEqual([JSON.stringify({ type: 'audio_stream_end' })]);
+    await connected.engine.disconnect();
   });
 });
 
@@ -742,6 +832,7 @@ describe('AudioSessionEngine disconnect and socket lifecycle', () => {
     socket.serverSend(playbackFrame(2));
     socket.serverSend(playbackFrame(3));
     socket.serverSend(playbackFrame(4));
+    expect(playback.port.binaryCount()).toBe(4);
     const sentBeforeDisconnect = socket.sent.length;
 
     await engine.disconnect();
@@ -754,6 +845,7 @@ describe('AudioSessionEngine disconnect and socket lifecycle', () => {
     expect(capture.port.onmessage).toBeNull();
     expect(context.gains[0]?.disconnected).toBe(true);
     expect(playback.disconnected).toBe(true);
+    expect(playback.port.onmessage).toBeNull();
     expect(context.sources[0]?.disconnected).toBe(true);
     expect(track?.stop).toHaveBeenCalledTimes(1);
     expect(context.closeCalls).toBe(1);
@@ -766,16 +858,17 @@ describe('AudioSessionEngine disconnect and socket lifecycle', () => {
       isCoachPaused: false,
     });
 
-    // Timers are stopped: no playback pumping after disconnect.
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 10);
-    expect(playback.port.binaryCount()).toBe(0);
+    // No playback worklet messages are posted after teardown.
+    const playbackPostsAfterDisconnect = playback.port.posted.length;
+    expect(playback.port.binaryCount()).toBe(4);
 
-    // Sending after disconnect is a no-op and never touches the closed socket.
+    // Sending after disconnect is a no-op and never touches the closed socket or worklet.
     engine.sendModeSwitch('COACH');
     engine.sendEndScene();
     engine.setMuted(true);
     engine.bargeIn();
     expect(socket.sent).toHaveLength(sentBeforeDisconnect);
+    expect(playback.port.posted).toHaveLength(playbackPostsAfterDisconnect);
 
     // Repeated disconnect is safe.
     await expect(engine.disconnect()).resolves.toBeUndefined();
@@ -793,22 +886,24 @@ describe('AudioSessionEngine disconnect and socket lifecycle', () => {
     socket.serverSend(playbackFrame(2));
     socket.serverSend(playbackFrame(3));
     socket.serverSend(playbackFrame(4));
-    vi.advanceTimersByTime(AUDIO_FRAME_MS);
-    expect(playback.port.binaryCount()).toBe(1);
+    expect(playback.port.binaryCount()).toBe(4);
 
     socket.serverClose(1000, 'scene ended');
 
     expect(closeEvents).toEqual([{ code: 1000, reason: 'scene ended', wasClean: true }]);
     expect(engine.isConnected).toBe(false);
     expect(engine.bufferedPlaybackFrames).toBe(0);
+    expect(engine.isPlaying).toBe(false);
     expect(capture.disconnected).toBe(true);
+    expect(capture.port.onmessage).toBeNull();
     expect(playback.disconnected).toBe(true);
+    expect(playback.port.onmessage).toBeNull();
     expect(track?.stop).toHaveBeenCalled();
     expect(context.closeCalls).toBe(1);
     expect(useAudioSessionStore.getState().connectionState).toBe('idle');
 
-    vi.advanceTimersByTime(AUDIO_FRAME_MS * 5);
-    expect(playback.port.binaryCount()).toBe(1);
+    // No further playback messages after the socket closed.
+    expect(playback.port.binaryCount()).toBe(4);
 
     // A later disconnect is still safe and does not re-close the socket.
     await engine.disconnect();
@@ -858,47 +953,75 @@ describe('AudioSessionEngine disconnect and socket lifecycle', () => {
 });
 
 describe('JitterBuffer', () => {
-  it('releases frames only after 80 ms are buffered and resets on clear', () => {
+  it('opens the gate at 4 frames (80 ms), releases them together and resets on clear', () => {
     const buffer = new JitterBuffer();
     expect(buffer.size).toBe(0);
     expect(buffer.isPlaying).toBe(false);
-    expect(buffer.pull()).toBeNull();
+    expect(buffer.takeReadyFrames()).toEqual([]);
 
     buffer.push(playbackFrame(1));
     buffer.push(playbackFrame(2));
     buffer.push(playbackFrame(3));
     expect(buffer.bufferedMs).toBe(60);
-    expect(buffer.pull()).toBeNull();
+    expect(buffer.takeReadyFrames()).toEqual([]);
+    expect(buffer.size).toBe(3);
 
     buffer.push(playbackFrame(4));
     expect(buffer.bufferedMs).toBe(80);
-    const first = buffer.pull();
-    expect(first).toBeInstanceOf(ArrayBuffer);
+    const ready = buffer.takeReadyFrames();
+    expect(ready).toHaveLength(4);
+    expect(ready.map((frame) => new Uint8Array(frame)[0])).toEqual([1, 2, 3, 4]);
     expect(buffer.isPlaying).toBe(true);
-    expect(buffer.size).toBe(3);
+    expect(buffer.size).toBe(0);
 
+    // Gate is open: new frames are released immediately.
     buffer.push(playbackFrame(5));
+    const next = buffer.takeReadyFrames();
+    expect(next.map((frame) => new Uint8Array(frame)[0])).toEqual([5]);
+    expect(buffer.isPlaying).toBe(true);
+
     buffer.clear();
     expect(buffer.size).toBe(0);
     expect(buffer.isPlaying).toBe(false);
-    expect(buffer.pull()).toBeNull();
+    expect(buffer.takeReadyFrames()).toEqual([]);
     expect(JITTER_BUFFER_FRAMES).toBe(4);
   });
 
-  it('stops at an underrun and re-buffers 80 ms before resuming', () => {
+  it('closes the gate on drained and re-buffers 80 ms before resuming', () => {
     const buffer = new JitterBuffer();
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 1; i <= 4; i += 1) {
       buffer.push(playbackFrame(i));
     }
-    expect(buffer.pull()).not.toBeNull();
-    expect(buffer.pull()).not.toBeNull();
-    expect(buffer.pull()).not.toBeNull();
-    expect(buffer.pull()).not.toBeNull();
+    expect(buffer.takeReadyFrames()).toHaveLength(4);
+    expect(buffer.isPlaying).toBe(true);
+
+    buffer.markDrained();
     expect(buffer.isPlaying).toBe(false);
-    expect(buffer.pull()).toBeNull();
+
     buffer.push(playbackFrame(9));
-    expect(buffer.pull()).toBeNull();
+    buffer.push(playbackFrame(10));
+    buffer.push(playbackFrame(11));
+    expect(buffer.takeReadyFrames()).toEqual([]);
     expect(buffer.isPlaying).toBe(false);
+    expect(buffer.bufferedMs).toBe(60);
+
+    buffer.push(playbackFrame(12));
+    const ready = buffer.takeReadyFrames();
+    expect(ready.map((frame) => new Uint8Array(frame)[0])).toEqual([9, 10, 11, 12]);
+    expect(buffer.isPlaying).toBe(true);
+  });
+
+  it('caps the buffer at 50 frames and drops the oldest on overflow', () => {
+    const buffer = new JitterBuffer();
+    for (let i = 1; i <= JITTER_BUFFER_MAX_FRAMES + 10; i += 1) {
+      buffer.push(playbackFrame(i));
+    }
+    expect(buffer.size).toBe(JITTER_BUFFER_MAX_FRAMES);
+    expect(buffer.bufferedMs).toBe(JITTER_BUFFER_MAX_FRAMES * AUDIO_FRAME_MS);
+    const ready = buffer.takeReadyFrames();
+    expect(ready).toHaveLength(JITTER_BUFFER_MAX_FRAMES);
+    expect(new Uint8Array(ready[0] as ArrayBuffer)[0]).toBe(11);
+    expect(new Uint8Array(ready.at(-1) as ArrayBuffer)[0]).toBe(60);
   });
 });
 
@@ -978,27 +1101,186 @@ describe('voice-worklet-processor', () => {
     expect(samples[319]).toBeGreaterThan(16000);
   });
 
-  it('plays 960-byte PCM16 frames resampled to the context rate and clears on barge-in', () => {
-    const registry = loadWorklet(48000);
+  function loadPlayback(sampleRate: number): WorkletProcessorLike {
+    const registry = loadWorklet(sampleRate);
     const Playback = registry.get('voice-playback-processor');
     if (!Playback) {
       throw new Error('playback processor missing');
     }
-    const processor = new Playback();
-    const frame = new Int16Array(480);
-    frame.fill(16384);
-    processor.port.onmessage?.({ data: frame.buffer });
+    return new Playback();
+  }
 
+  function pcmFrame(sampleValue: number): ArrayBuffer {
+    const samples = new Int16Array(480);
+    samples.fill(sampleValue);
+    return samples.buffer;
+  }
+
+  function renderBlock(processor: WorkletProcessorLike): Float32Array {
     const output = new Float32Array(128);
     processor.process([], [[output]]);
-    expect(output[0]).toBeCloseTo(0.5, 2);
-    expect(output[127]).toBeCloseTo(0.5, 2);
+    return output;
+  }
+
+  function drainedCount(processor: WorkletProcessorLike): number {
+    return processor.port.messages.filter(
+      (message) =>
+        typeof message === 'object' &&
+        message !== null &&
+        (message as { type?: unknown }).type === 'drained',
+    ).length;
+  }
+
+  it('plays one 960-byte 24 kHz frame over 20 ms at 48 kHz context', () => {
+    const processor = loadPlayback(48000);
+    processor.port.onmessage?.({ data: pcmFrame(16384) });
+
+    let nonSilent = 0;
+    let firstSample = Number.NaN;
+    let peak = 0;
+    for (let blockIndex = 0; blockIndex < 12; blockIndex += 1) {
+      const block = renderBlock(processor);
+      for (let i = 0; i < block.length; i += 1) {
+        const value = block[i] ?? 0;
+        if (value !== 0) {
+          nonSilent += 1;
+          if (Number.isNaN(firstSample)) {
+            firstSample = value;
+          }
+          peak = Math.max(peak, Math.abs(value));
+        }
+      }
+    }
+
+    // 480 source samples at 24 kHz = 20 ms = 960 output samples at 48 kHz.
+    expect(nonSilent).toBe(960);
+    expect(firstSample).toBeCloseTo(0.5, 2);
+    expect(peak).toBeCloseTo(0.5, 2);
+    expect(drainedCount(processor)).toBe(1);
+  });
+
+  it('resamples 24 kHz to a 44.1 kHz context (20 ms = 882 output samples)', () => {
+    const processor = loadPlayback(44100);
+    processor.port.onmessage?.({ data: pcmFrame(16384) });
+
+    let nonSilent = 0;
+    let firstSample = Number.NaN;
+    for (let blockIndex = 0; blockIndex < 12; blockIndex += 1) {
+      const block = renderBlock(processor);
+      for (let i = 0; i < block.length; i += 1) {
+        const value = block[i] ?? 0;
+        if (value !== 0) {
+          nonSilent += 1;
+          if (Number.isNaN(firstSample)) {
+            firstSample = value;
+          }
+        }
+      }
+    }
+
+    // 480 * (44100 / 24000) = 882; allow one extra sample from cursor rounding.
+    expect(nonSilent).toBeGreaterThanOrEqual(882);
+    expect(nonSilent).toBeLessThanOrEqual(883);
+    expect(firstSample).toBeCloseTo(0.5, 2);
+    expect(drainedCount(processor)).toBe(1);
+  });
+
+  it('posts drained once per drain and stays silent while idle', () => {
+    const processor = loadPlayback(48000);
+    processor.port.onmessage?.({ data: pcmFrame(16384) });
+
+    for (let i = 0; i < 8; i += 1) {
+      renderBlock(processor);
+    }
+    expect(drainedCount(processor)).toBe(1);
+
+    for (let i = 0; i < 5; i += 1) {
+      const block = renderBlock(processor);
+      expect(block.every((sample) => sample === 0)).toBe(true);
+    }
+    expect(drainedCount(processor)).toBe(1);
+
+    // A new frame drains again exactly once.
+    processor.port.onmessage?.({ data: pcmFrame(-16384) });
+    for (let i = 0; i < 8; i += 1) {
+      renderBlock(processor);
+    }
+    expect(drainedCount(processor)).toBe(2);
+    for (let i = 0; i < 3; i += 1) {
+      renderBlock(processor);
+    }
+    expect(drainedCount(processor)).toBe(2);
+  });
+
+  it('clears queued frames and resets the current frame on barge-in clear', () => {
+    const processor = loadPlayback(48000);
+    const ramp = new Int16Array(480);
+    ramp.fill(16384, 0, 240);
+    ramp.fill(-16384, 240, 480);
+    processor.port.onmessage?.({ data: ramp.buffer });
+    processor.port.onmessage?.({ data: pcmFrame(8192) });
+
+    const firstBlock = renderBlock(processor);
+    expect(firstBlock[0] ?? 0).toBeCloseTo(0.5, 2);
+    expect(firstBlock[127] ?? 0).toBeCloseTo(0.5, 2);
 
     processor.port.onmessage?.({ data: { type: 'clear' } });
-    const silent = new Float32Array(128).fill(1);
-    processor.process([], [[silent]]);
-    expect(silent[0]).toBe(0);
-    expect(silent[127]).toBe(0);
+
+    const silent = renderBlock(processor);
+    expect(silent.every((sample) => sample === 0)).toBe(true);
+    expect(drainedCount(processor)).toBe(0);
+
+    // Clear on an already empty queue is safe and does not emit drained.
+    processor.port.onmessage?.({ data: { type: 'clear' } });
+    const stillSilent = renderBlock(processor);
+    expect(stillSilent.every((sample) => sample === 0)).toBe(true);
+    expect(drainedCount(processor)).toBe(0);
+
+    // New audio plays from the start and only the one newly enqueued frame is rendered.
+    processor.port.onmessage?.({ data: ramp.buffer });
+    let nonSilent = 0;
+    let firstSample = Number.NaN;
+    for (let blockIndex = 0; blockIndex < 8; blockIndex += 1) {
+      const block = renderBlock(processor);
+      for (let i = 0; i < block.length; i += 1) {
+        const value = block[i] ?? 0;
+        if (value !== 0) {
+          nonSilent += 1;
+          if (Number.isNaN(firstSample)) {
+            firstSample = value;
+          }
+        }
+      }
+    }
+    expect(firstSample).toBeCloseTo(0.5, 2);
+    expect(nonSilent).toBe(960);
+    expect(drainedCount(processor)).toBe(1);
+  });
+
+  it('limits the playback queue to 50 frames and drops the oldest on overflow', () => {
+    const processor = loadPlayback(48000);
+    for (let i = 1; i <= 51; i += 1) {
+      processor.port.onmessage?.({ data: pcmFrame(i * 512) });
+    }
+
+    const firstBlock = renderBlock(processor);
+    // Frame 1 was dropped; frame 2 (sample value 1024) is the first audible frame.
+    expect(firstBlock[0] ?? 0).toBeCloseTo(1024 / 32768, 3);
+
+    // 960 output samples = 7.5 blocks of 128; sample 959 ends frame 2 and frame 3 starts.
+    let nextFrameSample = Number.NaN;
+    let produced = 128;
+    while (produced < 961) {
+      const block = renderBlock(processor);
+      const blockStart = produced;
+      const blockEnd = produced + block.length;
+      if (blockEnd > 960) {
+        const offset = 960 - blockStart;
+        nextFrameSample = block[offset] ?? 0;
+      }
+      produced = blockEnd;
+    }
+    expect(nextFrameSample).toBeCloseTo((3 * 512) / 32768, 3);
   });
 
   it('applies session status helper exported by the store (sanity)', () => {

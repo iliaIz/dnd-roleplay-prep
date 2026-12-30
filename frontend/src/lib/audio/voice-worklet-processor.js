@@ -10,6 +10,7 @@
 const CAPTURE_RATE = 16000;
 const CAPTURE_FRAME_SAMPLES = 320;
 const PLAYBACK_RATE = 24000;
+const PLAYBACK_MAX_QUEUE_FRAMES = 50;
 
 function toInt16(sample) {
   const clamped = Math.max(-1, Math.min(1, sample));
@@ -63,24 +64,38 @@ class VoicePlaybackProcessor extends AudioWorkletProcessor {
     this.queue = [];
     this.current = null;
     this.cursor = 0;
+    // True while enqueued audio has not been fully rendered yet; prevents repeated "drained".
+    this.active = false;
     this.port.onmessage = (event) => this.onMessage(event.data);
   }
 
   onMessage(data) {
     if (data instanceof ArrayBuffer) {
+      if (data.byteLength === 0) {
+        return;
+      }
       this.queue.push(new Int16Array(data));
+      while (this.queue.length > PLAYBACK_MAX_QUEUE_FRAMES) {
+        this.queue.shift();
+      }
+      this.active = true;
       return;
     }
     if (data && data.type === 'clear') {
       this.queue = [];
       this.current = null;
       this.cursor = 0;
+      this.active = false;
     }
   }
 
   nextSample() {
     while (this.current === null) {
       if (this.queue.length === 0) {
+        if (this.active) {
+          this.active = false;
+          this.port.postMessage({ type: 'drained' });
+        }
         return 0;
       }
       this.current = this.queue.shift();

@@ -54,6 +54,7 @@ class LiveVoiceGateway {
     private static final int MAX_TURN_CHARS = 4000;
     private static final String UPSTREAM_AUDIO_MIME = "audio/pcm;rate=16000";
     private static final String BARGE_IN_JSON = "{\"type\":\"barge_in\"}";
+    private static final String AUDIO_STREAM_END_JSON = "{\"realtimeInput\":{\"audioStreamEnd\":true}}";
     private static final long SEND_WAIT_SECONDS = 10L;
     private static final int LORE_RESULT_LIMIT = 3;
     private static final int LORE_BLOCK_MAX_CHARS = 1200;
@@ -178,6 +179,10 @@ class LiveVoiceGateway {
         }
         if ("mode_switch".equals(type)) {
             modeSwitch(connection, message);
+            return;
+        }
+        if ("audio_stream_end".equals(type)) {
+            audioStreamEnd(connection);
             return;
         }
         log.warn("Ignoring unknown voice control event sessionId={} type={}", connection.sessionId, type);
@@ -373,6 +378,13 @@ class LiveVoiceGateway {
         } finally {
             cleanup(connection);
         }
+    }
+
+    private void audioStreamEnd(VoiceConnection connection) {
+        if (connection.finalized.get() || connection.upstream == null) {
+            return;
+        }
+        connection.upstreamQueue.offerControl(AUDIO_STREAM_END_JSON);
     }
 
     private void modeSwitch(VoiceConnection connection, JsonNode message) {
@@ -802,17 +814,16 @@ class LiveVoiceGateway {
             if (functionCall == null || !functionCall.isObject()) {
                 continue;
             }
-            JsonNode idNode = functionCall.get("id");
-            if (idNode == null || !idNode.isString() || idNode.asString().isBlank()) {
-                continue;
-            }
             JsonNode nameNode = functionCall.get("name");
             String name = nameNode != null && nameNode.isString() ? nameNode.asString() : "";
             if (!"lookup_lore".equals(name)) {
                 log.warn("Ignoring unsupported voice tool call sessionId={}", connection.sessionId);
                 continue;
             }
-            String callId = idNode.asString();
+            JsonNode idNode = functionCall.get("id");
+            String callId = idNode != null && idNode.isString() && !idNode.asString().isBlank()
+                ? idNode.asString()
+                : syntheticCallId(connection);
             JsonNode args = functionCall.get("args");
             String query = "";
             if (args != null && args.isObject()) {
@@ -827,6 +838,14 @@ class LiveVoiceGateway {
                 .name("voice-lore-" + connection.sessionId)
                 .start(() -> runLoreLookup(connection, call));
         }
+    }
+
+    private static String syntheticCallId(VoiceConnection connection) {
+        String candidate;
+        do {
+            candidate = "call-" + UUID.randomUUID();
+        } while (connection.loreCalls.containsKey(candidate));
+        return candidate;
     }
 
     private void handleToolCallCancellation(VoiceConnection connection, JsonNode cancellation) {

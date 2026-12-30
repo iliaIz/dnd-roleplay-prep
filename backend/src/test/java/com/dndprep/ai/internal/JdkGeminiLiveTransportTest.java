@@ -80,6 +80,8 @@ class JdkGeminiLiveTransportTest {
             assertThat(setup.at("/outputAudioTranscription").isObject()).isTrue();
             assertThat(setup.at("/systemInstruction/parts/0/text").asString()).isEqualTo(SYSTEM);
             assertThat(setup.at("/tools/0/functionDeclarations/0/name").asString()).isEqualTo("lookup_lore");
+            assertThat(setup.at("/tools/0/functionDeclarations/0/behavior").asString())
+                .isEqualTo("NON_BLOCKING");
             assertThat(setup.at("/sessionResumption").isObject()).isTrue();
             assertThat(setup.at("/sessionResumption/handle").isMissingNode()).isTrue();
 
@@ -109,6 +111,53 @@ class JdkGeminiLiveTransportTest {
             assertThat(setup.at("/model").asString()).isEqualTo("models/custom-live");
             assertThat(setup.at("/sessionResumption/handle").asString()).isEqualTo("handle-abc");
             assertThat(listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isNotNull();
+        } finally {
+            upstream.close();
+        }
+        await("upstream closed", () -> stub.liveOpenConnectionCount() == 0);
+    }
+
+    @Test
+    void decodesBinaryFramesFragmentsAndTextOnTheSameListenerPipeline() throws Exception {
+        RecordingListener listener = new RecordingListener();
+        JdkGeminiLiveTransport transport = new JdkGeminiLiveTransport(
+            properties(stub.liveHttpBaseUrl(), KEY));
+        LiveUpstream upstream = transport.open(
+            new LiveConnectRequest("gemini-3.8-live", SYSTEM, null),
+            listener
+        );
+        try {
+            assertThat(listener.opened.await(5, TimeUnit.SECONDS)).isTrue();
+            String setupAck = listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(setupAck).isNotNull();
+            assertThat(JSON.readTree(setupAck).has("setupComplete")).isTrue();
+
+            String binaryMessage = "{\"serverContent\":{\"turnComplete\":true}}";
+            assertThat(stub.sendLiveBinary(binaryMessage)).isTrue();
+            assertThat(listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS))
+                .isEqualTo(binaryMessage);
+
+            assertThat(stub.sendLiveBinaryFragments(
+                "{\"serverContent\":{\"input",
+                "Transcription\":{\"text\":\"стражник\",\"finished\":true}}}")).isTrue();
+            String fragmentedBinary = listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(fragmentedBinary).isNotNull();
+            assertThat(JSON.readTree(fragmentedBinary).at("/serverContent/inputTranscription/text").asString())
+                .isEqualTo("стражник");
+
+            assertThat(stub.sendLiveTextFragments(
+                "{\"serverContent\":",
+                "{\"outputTranscription\":{\"text\":\"идёт?\",\"finished\":true}}}")).isTrue();
+            String fragmentedText = listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(fragmentedText).isNotNull();
+            assertThat(JSON.readTree(fragmentedText).at("/serverContent/outputTranscription/text").asString())
+                .isEqualTo("идёт?");
+
+            String trailingBinary = "{\"setupComplete\":{}}";
+            assertThat(stub.sendLiveBinary(trailingBinary)).isTrue();
+            assertThat(listener.texts.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS))
+                .isEqualTo(trailingBinary);
+            assertThat(listener.errors).isEmpty();
         } finally {
             upstream.close();
         }

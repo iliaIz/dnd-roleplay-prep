@@ -196,6 +196,52 @@ class VoiceLookupLoreIntegrationTest extends AbstractVoiceIntegrationTest {
         }
     }
 
+    @Test
+    void synthesizesUniqueNonBlankIdsForLookupLoreCallsWithoutOrBlankId() throws Exception {
+        Session owner = devLogin("voice_lookup_synthetic_owner");
+        UUID campaign = createCampaign(owner, "Nightfall");
+        UUID character = createCharacter(owner, campaign);
+        insertLore(campaign, UUID.randomUUID(), "Архивная стража",
+            "Архивная стража хранит клятву.");
+        UUID sessionId = UUID.fromString(
+            createVoiceScene(owner, campaign, character).required("id").asString());
+
+        try (VoiceWsTestClient client = connectVoice(owner, sessionId)) {
+            assertThat(client.nextStatus()).isEqualTo("connecting");
+            assertThat(client.nextStatus()).isEqualTo("live");
+
+            GEMINI.enqueueLiveMessages("realtimeInput",
+                GeminiStubServer.liveLookupLoreCallWithoutId("стража"),
+                GeminiStubServer.liveLookupLoreCallWithBlankId("стража"));
+
+            client.sendBinary(new byte[640]);
+            GEMINI.awaitLiveFrameCount("toolResponse", 1, TIMEOUT);
+            client.sendBinary(new byte[640]);
+            GEMINI.awaitLiveFrameCount("toolResponse", 2, TIMEOUT);
+            GEMINI.awaitLiveFrameCount("contextUpdate", 2, TIMEOUT);
+
+            List<GeminiStubServer.LiveFrame> responses = GEMINI.liveFrames("toolResponse");
+            assertThat(responses).hasSize(2);
+            String firstId = responses.get(0).json()
+                .at("/toolResponse/functionResponses/0/id").asString();
+            String secondId = responses.get(1).json()
+                .at("/toolResponse/functionResponses/0/id").asString();
+            assertThat(firstId).isNotBlank();
+            assertThat(secondId).isNotBlank();
+            assertThat(firstId).isNotEqualTo(secondId);
+            for (GeminiStubServer.LiveFrame frame : responses) {
+                JsonNode functionResponse = frame.json().at("/toolResponse/functionResponses/0");
+                assertThat(functionResponse.propertyNames()).containsExactlyInAnyOrder("id", "name", "response");
+                assertThat(functionResponse.at("/name").asString()).isEqualTo("lookup_lore");
+                assertThat(functionResponse.at("/response/output").asString()).contains("Архивная стража");
+            }
+            await("synthetic id lore ledger rows", () -> ledgerCount(owner, "LORE_LOOKUP") == 2);
+            assertThat(ledgerRows(owner, "LORE_LOOKUP"))
+                .allSatisfy(row -> assertThat(row.getStatus()).isEqualTo("SUCCESS"));
+            assertThat(GEMINI.requestCount()).isZero();
+        }
+    }
+
     private void insertLore(UUID campaignId, UUID id, String title, String content) {
         dsl.insertInto(LORE)
             .set(LORE.ID, id)

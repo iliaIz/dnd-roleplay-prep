@@ -140,6 +140,8 @@ class VoiceSceneLifecycleIntegrationTest extends AbstractVoiceIntegrationTest {
             assertThat(instruction).contains("Let us recall");
             assertThat(payload.at("/setup/tools/0/functionDeclarations/0/name").asString())
                 .isEqualTo("lookup_lore");
+            assertThat(payload.at("/setup/tools/0/functionDeclarations/0/behavior").asString())
+                .isEqualTo("NON_BLOCKING");
             assertThat(payload.at("/setup/sessionResumption").isObject()).isTrue();
             assertThat(GEMINI.liveConnections().getFirst().apiKey()).isEqualTo("test-gemini-key");
 
@@ -175,6 +177,41 @@ class VoiceSceneLifecycleIntegrationTest extends AbstractVoiceIntegrationTest {
             .allSatisfy(row -> assertThat(row.getStatus()).isEqualTo("CANCELLED"));
         assertThat(analysisPublications(firstId)).isEmpty();
         assertThat(analysisPublications(secondId)).isEmpty();
+    }
+
+    @Test
+    void audioStreamEndEventForwardsRealtimeInputWithoutChangingSessionState() throws Exception {
+        Session owner = devLogin("voice_stream_end_owner");
+        UUID campaign = createCampaign(owner, "Frostspire");
+        UUID character = createCharacter(owner, campaign);
+        String base = characterBase(campaign, character);
+        UUID sessionId = UUID.fromString(createVoiceScene(owner, campaign, character).required("id").asString());
+
+        try (VoiceWsTestClient client = connectVoice(owner, sessionId)) {
+            assertThat(client.nextStatus()).isEqualTo("connecting");
+            assertThat(client.nextStatus()).isEqualTo("live");
+
+            client.sendText("{\"type\":\"audio_stream_end\",\"ignored\":\"value\"}");
+            GEMINI.awaitLiveFrameCount("realtimeInput", 1, Duration.ofSeconds(5));
+            LiveFrame endFrame = GEMINI.liveFrames("realtimeInput").getFirst();
+            assertThat(endFrame.json().at("/realtimeInput/audioStreamEnd").asBoolean()).isTrue();
+            assertThat(endFrame.json().at("/realtimeInput/audio").isMissingNode()).isTrue();
+            assertThat(endFrame.audioBytes()).isZero();
+
+            assertThat(client.pollEvent(Duration.ofMillis(200))).isNull();
+
+            client.sendBinary(new byte[640]);
+            GEMINI.awaitLiveFrameCount("realtimeInput", 2, Duration.ofSeconds(5));
+            assertThat(GEMINI.liveFrames("realtimeInput").get(1).audioBytes()).isEqualTo(640);
+
+            JsonNode stored = get(owner, base + "/prep-sessions/" + sessionId, 200);
+            assertThat(stored.required("status").asString()).isEqualTo("ACTIVE");
+            assertThat(stored.required("transcript").required("turns").isEmpty()).isTrue();
+            assertThat(ledgerCount(owner, "LIVE_SCENE")).isZero();
+            client.sendClose();
+        }
+        await("cancelled ledger row", () -> ledgerCount(owner, "LIVE_SCENE") == 1);
+        assertThat(ledgerRows(owner, "LIVE_SCENE").getFirst().getStatus()).isEqualTo("CANCELLED");
     }
 
     @Test
