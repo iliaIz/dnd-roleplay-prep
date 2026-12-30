@@ -232,6 +232,12 @@ class LiveVoiceGateway {
             } else {
                 payload = entry.control();
             }
+            boolean counted = entry.isAudio();
+            if (counted) {
+                // Count before the write completes so a concurrent finalize never misses a frame
+                // the upstream peer has already observed.
+                connection.bytesSentUpstream.addAndGet(entry.audio().length);
+            }
             try {
                 upstream.sendText(payload).get(SEND_WAIT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException ex) {
@@ -239,6 +245,9 @@ class LiveVoiceGateway {
                 return;
             } catch (ExecutionException | TimeoutException | RuntimeException ex) {
                 if (!connection.finalized.get()) {
+                    if (counted) {
+                        connection.bytesSentUpstream.addAndGet(-entry.audio().length);
+                    }
                     log.warn(
                         "Voice upstream send failed sessionId={} error={}",
                         connection.sessionId,
@@ -247,9 +256,6 @@ class LiveVoiceGateway {
                     handleUpstreamFailure(connection);
                 }
                 return;
-            }
-            if (entry.isAudio()) {
-                connection.bytesSentUpstream.addAndGet(entry.audio().length);
             }
         }
     }
